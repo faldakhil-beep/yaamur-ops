@@ -1,0 +1,30 @@
+# Render blueprint for the Yaamur operations platform (free plan).
+# Secrets are entered by the owner in the Render dashboard (sync: false); none are stored here.
+services:
+  - type: web
+    name: yaamur-ops
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build
+    startCommand: pnpm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: LISTEN_HOST
+        value: 0.0.0.0
+      - key: YAAMUR_STORAGE_MODE
+        value: db
+      - key: OPS_PUBLIC_HOSTS
+        value: yaamur-ops.onrender.com,ops.yaamur.org.sa
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=400
+      - key: DATABASE_URL
+        sync: false
+      - key: YAAMUR_STORAGE_SECRET
+        sync: false
+      - key: MANUS_JWT_SECRET
+        sync: false
+      - key: YAAMUR_LOCAL_ADMIN_USER_ID
+        sync: false
