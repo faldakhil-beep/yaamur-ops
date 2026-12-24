@@ -2653,3 +2653,74 @@ body.exec-readonly input[type="file"] {
 .wallet-alert { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; margin: 4px 0; }
 .wallet-alert.warn { background: #fff3dc; color: #8a5a00; }
 .wallet-alert.recharge, .wallet-alert.empty { background: #fde8e6; color: #a1281c; }
+
+/* ===== Employee files (ملفات الموظفين): strong names, dark text, login inside the file ===== */
+.employees-page .filter-bar { flex-wrap: wrap; align-items: flex-end; }
+.emp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 18px; margin-top: 6px; }
+.emp-card { display: flex; flex-direction: column; gap: 14px; padding: 18px; border: 1px solid var(--ivory-line); border-top: 4px solid var(--green-mid); border-radius: 14px; background: #fff; box-shadow: 0 3px 12px rgba(8, 80, 65, 0.06); }
+.emp-identity { display: flex; align-items: center; gap: 12px; }
+.emp-identity > div { flex: 1; min-width: 0; }
+.emp-identity h3 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.5; color: #14261d; overflow-wrap: anywhere; }
+.emp-identity p { margin: 0; font-size: 14px; font-weight: 500; color: #47584e; }
+.emp-identity .status-badge { font-size: 13px; }
+.emp-avatar { flex: 0 0 46px; height: 46px; display: grid; place-items: center; border-radius: 50%; background: var(--green-deep); color: var(--ivory); font-size: 20px; font-weight: 700; }
+.emp-identity.large h3 { font-size: 23px; }
+.emp-identity.large p { font-size: 16px; }
+.emp-identity.large .emp-avatar { flex-basis: 60px; height: 60px; font-size: 26px; }
+.emp-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.emp-lines li { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 500; color: #22352b; }
+.emp-lines svg { flex: 0 0 auto; color: var(--gold-deep); }
+.emp-login { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid; }
+.emp-login > svg { flex: 0 0 auto; }
+.emp-login > div { flex: 1; min-width: 130px; }
+.emp-login b { display: block; font-size: 14.5px; font-weight: 700; }
+.emp-login span { display: block; font-size: 13.5px; color: #33443a; overflow-wrap: anywhere; }
+.emp-login span[dir="ltr"] { text-align: right; }
+.emp-login.on { background: #e9f5ec; border-color: #b4dabf; color: #14572d; }
+.emp-login.off { background: #fdece6; border-color: #efc0b1; color: #8f2f17; }
+.emp-login.none { background: #fdf4e0; border-color: #ecd6a2; color: #6f4700; }
+.emp-stats { margin: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.emp-stats > div { padding: 8px 4px; border-radius: 10px; background: #f4f6f1; text-align: center; }
+.emp-stats dt { font-size: 13px; color: #47584e; }
+.emp-stats dd { margin: 0; font-size: 19px; font-weight: 700; color: #14261d; }
+.emp-stats .late { background: #fdece6; }
+.emp-stats .late dt, .emp-stats .late dd { color: #8f2f17; }
+.emp-empty { margin: 0; font-size: 14px; color: #55635a; }
+.emp-card .progress-fill, .emp-file .progress-fill { background: var(--green-mid); }
+.emp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.emp-card > .emp-actions { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--ivory-line); }
+.emp-card .btn, .emp-file .btn, .emp-loose .btn { font-size: 14px; }
+.emp-card > .emp-actions .btn { flex: 1 1 auto; }
+.emp-file { display: grid; gap: 22px; }
+.emp-file section h4 { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 2px solid var(--gold); font-size: 17px; font-weight: 700; color: var(--green-deep); }
+.emp-file .record-history h4 { border: 0; margin-top: 14px; font-size: 15px; }
+.emp-facts { margin: 0 0 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.emp-facts > div { padding: 12px 14px; border: 1px solid var(--ivory-line); border-radius: 10px; background: #fff; }
+.emp-facts .wide { grid-column: 1 / -1; }
+.emp-facts dt { display: flex; align-items: center; gap: 5px; font-size: 13.5px; color: #55635a; }
+.emp-facts dd { margin: 3px 0 0; font-size: 16px; font-weight: 700; color: #14261d; overflow-wrap: anywhere; }
+.emp-facts dd[dir="ltr"] { text-align: right; }
+.emp-delete-question { margin: 0 0 12px; font-size: 18px; color: #14261d; }
+.emp-delete-list { margin: 0 0 14px; padding-inline-start: 22px; display: grid; gap: 7px; list-style: disc; font-size: 15px; color: #22352b; }
+.emp-loose { display: grid; gap: 10px; }
+.emp-loose > div { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; border: 1px solid var(--ivory-line); border-radius: 10px; background: #fff; }
+.emp-loose > div > div { flex: 1; min-width: 180px; }
+.emp-loose b { display: block; font-size: 15.5px; color: #14261d; }
+.emp-loose span[dir="ltr"] { display: block; text-align: right; font-size: 13.5px; color: #47584e; }
+.emp-loose-role { font-size: 14px; font-weight: 600; color: #22352b; }
+@media (max-width: 560px) {
+  .emp-facts { grid-template-columns: 1fr; }
+  .emp-stats { grid-template-columns: repeat(2, 1fr); }
+  .emp-file .form-actions { flex-wrap: wrap; }
+}
+/* The brand font ships one weight, so "bold" has no effect: a thin stroke makes key text stand out. */
+.emp-identity h3, .emp-login b, .emp-stats dd, .emp-facts dd, .emp-file section h4, .emp-loose b, .emp-delete-question b { -webkit-text-stroke: 0.45px currentColor; }
+.emp-lines li, .emp-card .btn, .emp-file .btn { -webkit-text-stroke: 0.2px currentColor; }
+.emp-card > .emp-actions { flex-wrap: nowrap; }
+.emp-card > .emp-actions .btn { padding-inline: 8px; gap: 6px; white-space: nowrap; }
+.emp-card .emp-login.none .btn { flex: 1 1 100%; }
+/* Phones: the user's name made the top bar wider than the screen, which shifted every page. */
+@media (max-width: 480px) { .topbar .user-chip strong, .topbar-separator { display: none; } }
+.employees-page .stat-top, .employees-page .stat-note { font-size: 13px; color: #47584e; }
+.employees-page .info-notice, .employees-page .field > span, .employees-page .field small { font-size: 14px; }
+.emp-file .emp-stats { margin-bottom: 12px; }

@@ -26,6 +26,12 @@ import {
   ResetLoginPassword,
 } from "@/components/ops/LoginAccounts";
 import {
+  DeleteEmployee,
+  EmployeeCard,
+  EmployeeFileModal,
+  workplaceOf,
+} from "@/components/ops/EmployeeFile";
+import {
   AttachmentBox,
   DataTable,
   EmptyState,
@@ -2561,9 +2567,11 @@ export function VisitsPage() {
 function EmployeeForm({
   record,
   onClose,
+  onSaved,
 }: {
   record?: OpsRecord;
   onClose: () => void;
+  onSaved: (saved: OpsRecord) => void;
 }) {
   const ops = useOps();
   const action = useAction();
@@ -2604,7 +2612,7 @@ function EmployeeForm({
               throw new Error("اختر المسجد الذي يتولى الموظف مسؤوليته.");
             if ((scope === "institution" || scope === "donor") && !institutionId)
               throw new Error("اختر المؤسسة التي يشرف عليها المشرف.");
-            await ops.save({
+            const saved: OpsRecord = await ops.save({
               id: record?.id,
               kind: "employee",
               name: name.trim(),
@@ -2634,7 +2642,7 @@ function EmployeeForm({
                   : {}),
               },
             });
-            onClose();
+            onSaved(saved);
           });
         }}
       >
@@ -2773,17 +2781,18 @@ function EmployeeForm({
         {seesAll(ops.user) && scope !== "donor" && scope !== "contractor" && scope !== "executive" && (
           <DailyTasksEditor value={dailyTasks} onChange={setDailyTasks} />
         )}
-        <InfoNotice>
-          ملف الموظف ليس حساب دخول. اربط حساباً موجوداً بهذا الملف من تبويب
-          «حسابات الدخول». تعطيل الملف لا يغني عن تعطيل الحساب.
-        </InfoNotice>
+        {!record && (
+          <InfoNotice>
+            بعد الحفظ يفتح ملف الموظف، ومنه تنشئ حساب دخوله.
+          </InfoNotice>
+        )}
         <FormError error={action.error} />
         <div className="form-actions">
           <button
             className="btn btn-primary"
             disabled={action.pending || ops.busy}
           >
-            حفظ ملف الموظف
+            {record ? "حفظ التعديلات" : "إضافة الموظف"}
           </button>
           <button
             type="button"
@@ -2996,8 +3005,7 @@ function UserAccountForm({
     >
       <InfoNotice>
         <b>{account.name || "حساب دون اسم"}</b>
-        <p dir="ltr">{account.email || `ID: ${account.id}`}</p>هذا حساب مستخدم
-        فعلي ظهر بعد تسجيل الدخول؛ لا يتم إنشاء حسابات افتراضية.
+        <p dir="ltr">{account.email || `ID: ${account.id}`}</p>
       </InfoNotice>
       <div className="form-grid">
         <Field label="مستوى الصلاحية">
@@ -3071,28 +3079,64 @@ function UserAccountForm({
   );
 }
 
+const EMPLOYEE_ROLES: Record<string, string> = {
+  mosque: "عمال المساجد",
+  team: "المراقبون والمشرفون",
+  contractor: "المقاولون",
+  viewer: "حسابات الاطلاع",
+};
+function employeeRole(r: OpsRecord): string {
+  const s = r.data.scope;
+  if (s === "contractor") return "contractor";
+  if (s === "donor" || s === "executive") return "viewer";
+  if (s === "all" || s === "institution") return "team";
+  return s !== "mosque" && r.data.supervisesAllMosques === true ? "team" : "mosque";
+}
+
 export function EmployeesPage() {
   const ops = useOps();
   const admin = seesAll(ops.user);
-  const [tab, setTab] = useState<"team" | "accounts">("team");
+  // The view-only executive sees every file but no login accounts and no edit actions.
+  const canManage = ops.user?.role === "admin";
   const [query, setQuery] = useState("");
+  const [role, setRole] = useState("");
+  const [login, setLogin] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [editing, setEditing] = useState<OpsRecord | "new" | null>(null);
   const [accountEdit, setAccountEdit] = useState<OpsUser | null>(null);
-  const [creatingAccount, setCreatingAccount] = useState(false);
+  const [creatingFor, setCreatingFor] = useState<OpsRecord | null>(null);
   const [resetting, setResetting] = useState<OpsUser | null>(null);
   const [detailId, setDetailId] = useState("");
-  const [archiving, setArchiving] = useState<OpsRecord | null>(null);
+  const [deleting, setDeleting] = useState<OpsRecord | null>(null);
   useDeepLink("employee", setDetailId, () => setEditing("new"));
-  const employees = active(ops.records, "employee").filter(
-    r =>
-      (admin || r.id === ops.user?.employeeId) &&
-      (!query ||
-        [r.name, r.data.title, r.data.phone, r.data.email]
-          .join(" ")
-          .includes(query))
+  const accountOf = (id: string) => ops.users.find(u => u.employeeId === id);
+  const files = active(ops.records, "employee").filter(
+    r => admin || r.id === ops.user?.employeeId
   );
+  const employees = files
+    .filter(
+      r =>
+        (!role || employeeRole(r) === role) &&
+        (!login || (login === "yes") === !!accountOf(r.id)) &&
+        (!query ||
+          [
+            r.name,
+            r.data.title,
+            r.data.phone,
+            r.data.email,
+            canManage ? accountOf(r.id)?.email : "",
+            workplaceOf(r, ops.records),
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(query.trim().toLowerCase()))
+    )
+    .sort(
+      (a, b) =>
+        Number(a.data.active === false) - Number(b.data.active === false) ||
+        a.name.localeCompare(b.name, "ar")
+    );
   const tasks = ops.records.filter(
     r =>
       r.kind === "task" &&
@@ -3119,26 +3163,36 @@ export function EmployeesPage() {
     t => t.assigneeId && teamIds.has(t.assigneeId)
   );
   const completed = filteredTasks.filter(done);
-  const accountRows = ops.users.filter(
-    u =>
-      !query ||
-      [u.name, u.email, ops.records.find(r => r.id === u.employeeId)?.name]
-        .join(" ")
-        .includes(query)
-  );
+  // Accounts without a live file (the admin's own, or a deleted employee's) stay manageable.
+  const liveIds = new Set(files.map(r => r.id));
+  const looseAccounts = canManage
+    ? ops.users.filter(u => !u.employeeId || !liveIds.has(u.employeeId))
+    : [];
+  const withLogin = files.filter(r => accountOf(r.id)).length;
   const detail = ops.records.find(r => r.id === detailId);
+  // The file steps aside while one of its own dialogs is open, then comes back.
+  const dialogOpen = !!(editing || accountEdit || creatingFor || resetting || deleting);
+  const actionsFor = (r: OpsRecord) => ({
+    open: () => setDetailId(r.id),
+    edit: () => setEditing(r),
+    remove: () => setDeleting(r),
+    createLogin: () => setCreatingFor(r),
+    resetPassword: setResetting,
+    manageLogin: setAccountEdit,
+  });
   return (
-    <div className="page-grid">
+    <div className="page-grid employees-page">
       <PageHead
         eyebrow="فريق التشغيل"
-        title={admin ? "الموظفون والأداء" : "ملفي وسجل أدائي"}
-        subtitle="ملفات الموظفين، نتائج التكليفات، وأرشيف مستقل لكل عضو في الفريق."
+        title={admin ? "ملفات الموظفين" : "ملفي وسجل أدائي"}
+        subtitle={
+          canManage
+            ? "ملف واحد لكل موظف: بياناته، وحساب دخوله، وأداؤه."
+            : "بيانات الموظف وأداؤه وأرشيفه في ملف واحد."
+        }
         action={
-          admin && (
-            <button
-              className="btn btn-primary"
-              onClick={() => setEditing("new")}
-            >
+          canManage && (
+            <button className="btn btn-primary" onClick={() => setEditing("new")}>
               <Plus size={18} />
               إضافة موظف
             </button>
@@ -3152,322 +3206,124 @@ export function EmployeesPage() {
           <div className="stats-grid">
             <Stat
               label={admin ? "الموظفون" : "ملف الموظف"}
-              value={num(employees.length)}
+              value={num(files.length)}
               icon={<Users size={21} />}
             />
+            {canManage ? (
+              <Stat
+                label="لهم حساب دخول"
+                value={num(withLogin)}
+                note={`${num(files.length - withLogin)} بلا حساب`}
+                icon={<UserCheck size={21} />}
+              />
+            ) : (
+              <Stat
+                label="مهام مكتملة"
+                value={num(completed.length)}
+                icon={<CheckCircle2 size={21} />}
+              />
+            )}
             <Stat
               label="مهام الفترة"
               value={num(filteredTasks.length)}
               icon={<ClipboardList size={21} />}
             />
             <Stat
-              label="مهام مكتملة"
-              value={num(completed.length)}
+              label="نسبة الإنجاز"
+              value={`${filteredTasks.length ? Math.round((completed.length / filteredTasks.length) * 100) : 0}%`}
+              note={`${num(completed.length)} مهمة مكتملة`}
               icon={<CheckCircle2 size={21} />}
             />
-            <Stat
-              label="إنجاز الفريق"
-              value={`${filteredTasks.length ? Math.round((completed.length / filteredTasks.length) * 100) : 0}%`}
-              note="تشمل المهام المؤرشفة؛ وفق تاريخ التنفيذ المطلوب"
-              icon={<UserCheck size={21} />}
-            />
           </div>
-          <Panel
-            title={
-              tab === "accounts" ? "حسابات المستخدمين الفعلية" : "أداء الموظفين"
-            }
-          >
-            <div className="tabs">
-              <button
-                className={tab === "team" ? "active" : ""}
-                onClick={() => setTab("team")}
-              >
-                الملفات والأداء
-              </button>
-              {admin && (
-                <button
-                  className={tab === "accounts" ? "active" : ""}
-                  onClick={() => setTab("accounts")}
-                >
-                  حسابات الدخول
-                </button>
-              )}
-            </div>
+          <Panel>
             <div className="filter-bar">
-              <SearchBox
-                value={query}
-                onChange={setQuery}
-                placeholder="ابحث باسم الموظف أو البريد"
-              />
-              {tab === "team" && (
+              {admin && (
                 <>
-                  <Field label="تنفيذ المهام من">
-                    <input
-                      type="date"
-                      value={from}
-                      onChange={e => setFrom(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="إلى">
-                    <input
-                      type="date"
-                      value={to}
-                      onChange={e => setTo(e.target.value)}
-                    />
-                  </Field>
-                  <button
-                    className="btn btn-ghost"
-                    onClick={() => {
-                      const week = weekRange();
-                      setFrom(week.from);
-                      setTo(week.to);
-                    }}
-                  >
-                    هذا الأسبوع
-                  </button>
-                  <button
-                    className="btn btn-ghost"
-                    onClick={() => {
-                      setFrom("");
-                      setTo("");
-                    }}
-                  >
-                    كل الفترات
-                  </button>
-                  <ExportButton
-                    kind="task"
-                    ids={filteredTasks.map(r => r.id)}
+                  <SearchBox
+                    value={query}
+                    onChange={setQuery}
+                    placeholder="ابحث بالاسم أو المسجد أو الجوال"
                   />
+                  <Field label="الفئة">
+                    <select value={role} onChange={e => setRole(e.target.value)}>
+                      <option value="">الكل</option>
+                      {Object.entries(EMPLOYEE_ROLES).map(([id, label]) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                 </>
               )}
+              {canManage && (
+                <Field label="حساب الدخول">
+                  <select value={login} onChange={e => setLogin(e.target.value)}>
+                    <option value="">الكل</option>
+                    <option value="yes">له حساب</option>
+                    <option value="no">بلا حساب</option>
+                  </select>
+                </Field>
+              )}
+              <Field label="المهام من">
+                <input type="date" value={from} onChange={e => setFrom(e.target.value)} />
+              </Field>
+              <Field label="إلى">
+                <input type="date" value={to} onChange={e => setTo(e.target.value)} />
+              </Field>
+              <button
+                className="btn btn-ghost"
+                onClick={() => {
+                  const week = weekRange();
+                  setFrom(week.from);
+                  setTo(week.to);
+                }}
+              >
+                هذا الأسبوع
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={() => {
+                  setFrom("");
+                  setTo("");
+                }}
+              >
+                كل الفترات
+              </button>
+              <ExportButton kind="task" ids={filteredTasks.map(r => r.id)} />
             </div>
             {from && to && from > to && (
               <FormError error="تاريخ البداية بعد النهاية؛ اختر فترة صحيحة." />
             )}
-            {tab === "accounts" && admin ? (
-              <>
-                <InfoNotice>
-                  أنشئ حساب دخول لأي موظف له ملف نشط، وتظهر لك كلمة مرور مؤقتة
-                  مرة واحدة ترسلها له، ويغيّرها عند أول دخول.
-                </InfoNotice>
-                <div className="form-actions" style={{ marginBottom: 12 }}>
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => setCreatingAccount(true)}
-                  >
-                    <Plus size={18} />
-                    إنشاء حساب دخول
-                  </button>
-                </div>
-                <DataTable
-                  rows={accountRows}
-                  emptyTitle="لا توجد حسابات متاحة للإدارة"
-                  emptyDescription="تظهر الحسابات الفعلية بعد تسجيل دخول أصحابها. لا تُنشأ حسابات أو بيانات اعتماد افتراضية."
-                  columns={[
-                    {
-                      key: "name",
-                      label: "المستخدم",
-                      render: u => (
-                        <>
-                          <b>{u.name || "دون اسم"}</b>
-                          <p className="muted small" dir="ltr">
-                            {u.email || "—"}
-                          </p>
-                        </>
-                      ),
-                    },
-                    {
-                      key: "role",
-                      label: "الصلاحية",
-                      render: u =>
-                        u.role === "admin" ? (
-                          "مدير"
-                        ) : (
-                          <>
-                            موظف
-                            {hasVisitReportPermission(
-                              ops.records.find(r => r.id === u.employeeId)
-                            ) && (
-                              <p className="muted small">+ محضر الزيارة الميدانية</p>
-                            )}
-                          </>
-                        ),
-                    },
-                    {
-                      key: "employeeId",
-                      label: "ملف الموظف",
-                      render: u =>
-                        ops.records.find(r => r.id === u.employeeId)?.name ||
-                        "غير مرتبط",
-                    },
-                    {
-                      key: "active",
-                      label: "الدخول",
-                      render: u => (
-                        <StatusBadge status={u.active ? "نشط" : "معطل"} />
-                      ),
-                    },
-                    {
-                      key: "actions",
-                      label: "الإجراء",
-                      render: u => (
-                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          <button
-                            className="btn btn-secondary"
-                            onClick={() => setAccountEdit(u)}
-                          >
-                            <UserCheck size={16} />
-                            الربط والصلاحيات
-                          </button>
-                          {u.role !== "admin" && (
-                            <button
-                              className="btn btn-ghost"
-                              onClick={() => setResetting(u)}
-                            >
-                              إعادة ضبط كلمة المرور
-                            </button>
-                          )}
-                        </div>
-                      ),
-                    },
-                  ]}
-                />
-              </>
-            ) : employees.length ? (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    "repeat(auto-fit, minmax(min(100%, 310px), 1fr))",
-                  gap: 16,
-                }}
-              >
-                {employees.map(r => {
-                  const p = performance(r.id);
-                  const accounts = admin
-                    ? ops.users.filter(u => u.employeeId === r.id)
-                    : [];
-                  return (
-                    <Panel
-                      key={r.id}
-                      title={r.name}
-                      subtitle={r.data.title || "لم يُحدد المسمى الوظيفي"}
-                      action={
-                        <StatusBadge
-                          status={r.data.active === false ? "غير نشط" : "نشط"}
-                        />
-                      }
-                    >
-                      <div className="detail-grid">
-                        <div>
-                          <small>المهام</small>
-                          <b>{num(p.total)}</b>
-                        </div>
-                        <div>
-                          <small>المكتملة</small>
-                          <b>{num(p.complete)}</b>
-                        </div>
-                        <div>
-                          <small>المتأخرة</small>
-                          <b className={p.late ? "error-text" : ""}>
-                            {num(p.late)}
-                          </b>
-                        </div>
-                        <div>
-                          <small>نسبة الإنجاز</small>
-                          <b>{p.rate}%</b>
-                        </div>
-                      </div>
-                      <div
-                        className="progress-track"
-                        role="progressbar"
-                        aria-label={`نسبة إنجاز ${r.name}`}
-                        aria-valuenow={p.rate}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                      >
-                        <div
-                          className="progress-fill"
-                          style={{ width: `${p.rate}%` }}
-                        />
-                      </div>
-                      <p className="muted small">
-                        {p.total
-                          ? "نسبة المهام المكتملة إلى جميع المهام في الفترة."
-                          : "لا توجد مهام ضمن الفترة لحساب الأداء."}
-                      </p>
-                      {r.data.phone && (
-                        <p className="small">
-                          الجوال: <span dir="ltr">{r.data.phone}</span>
-                        </p>
-                      )}
-                      {r.data.email && (
-                        <p className="small" dir="ltr">
-                          {r.data.email}
-                        </p>
-                      )}
-                      {admin && (
-                        <p className="muted small">
-                          {accounts.length
-                            ? `حسابات مرتبطة: ${accounts.map(u => u.name || u.email || String(u.id)).join("، ")}`
-                            : "لا يوجد حساب دخول مرتبط"}
-                        </p>
-                      )}
-                      <div className="form-actions">
-                        <Link
-                          className="btn btn-secondary"
-                          href={`/archive?employee=${encodeURIComponent(r.id)}`}
-                        >
-                          <Archive size={16} />
-                          أرشيف الموظف
-                        </Link>
-                        <button
-                          className="btn btn-ghost"
-                          onClick={() => setDetailId(r.id)}
-                        >
-                          الملف
-                        </button>
-                        {admin && (
-                          <>
-                            <button
-                              className="icon-btn"
-                              aria-label={`تعديل ${r.name}`}
-                              onClick={() => setEditing(r)}
-                            >
-                              <Pencil size={16} />
-                            </button>
-                            <button
-                              className="icon-btn"
-                              aria-label={`أرشفة ${r.name}`}
-                              onClick={() => setArchiving(r)}
-                            >
-                              <Archive size={16} />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </Panel>
-                  );
-                })}
+            {employees.length ? (
+              <div className="emp-grid">
+                {employees.map(r => (
+                  <EmployeeCard
+                    key={r.id}
+                    record={r}
+                    account={accountOf(r.id)}
+                    performance={performance(r.id)}
+                    canManage={canManage}
+                    actions={actionsFor(r)}
+                  />
+                ))}
               </div>
+            ) : files.length ? (
+              <EmptyState
+                title="لا يوجد موظف مطابق"
+                description="غيّر البحث أو الفئة لعرض بقية الموظفين."
+              />
             ) : (
               <EmptyState
-                title={
-                  admin
-                    ? "لم تُضف ملفات الموظفين بعد"
-                    : "حسابك غير مرتبط بملف موظف"
-                }
+                title={admin ? "لم تُضف ملفات الموظفين بعد" : "حسابك غير مرتبط بملف موظف"}
                 description={
                   admin
-                    ? "أضف ملفات الفريق، ثم اربط الحسابات الموجودة وأسند التكليفات. لا توجد بيانات أداء افتراضية."
+                    ? "أضف ملف الموظف، ثم أنشئ حساب دخوله من الملف نفسه."
                     : "اطلب من المدير ربط حساب الدخول بملف الموظف حتى يظهر سجلك."
                 }
                 action={
-                  admin && (
-                    <button
-                      className="btn btn-primary"
-                      onClick={() => setEditing("new")}
-                    >
+                  canManage && (
+                    <button className="btn btn-primary" onClick={() => setEditing("new")}>
                       <Plus size={16} />
                       إضافة موظف
                     </button>
@@ -3476,12 +3332,45 @@ export function EmployeesPage() {
               />
             )}
           </Panel>
+          {looseAccounts.length > 0 && (
+            <Panel
+              title="حسابات دخول بلا ملف موظف"
+              subtitle="حساب المدير، وحسابات الموظفين الذين حُذفت ملفاتهم."
+            >
+              <div className="emp-loose">
+                {looseAccounts.map(u => (
+                  <div key={u.id}>
+                    <div>
+                      <b>{u.name || "دون اسم"}</b>
+                      <span dir="ltr">{u.email || "—"}</span>
+                    </div>
+                    <span className="emp-loose-role">{u.role === "admin" ? "مدير" : "موظف"}</span>
+                    <StatusBadge status={u.active ? "نشط" : "معطل"} />
+                    <button className="btn btn-ghost" onClick={() => setAccountEdit(u)}>
+                      <UserCheck size={16} />
+                      الربط والصلاحيات
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
         </>
+      )}
+      {detail && !dialogOpen && (
+        <EmployeeFileModal
+          record={detail}
+          account={accountOf(detail.id)}
+          performance={performance(detail.id)}
+          canManage={canManage}
+          actions={actionsFor(detail)}
+          onClose={() => setDetailId("")}
+        />
       )}
       {editing && (
         <Modal
           open
-          title={editing === "new" ? "ملف موظف جديد" : "تعديل ملف الموظف"}
+          title={editing === "new" ? "إضافة موظف جديد" : "تعديل ملف الموظف"}
           onClose={() => {
             if (!ops.busy) setEditing(null);
           }}
@@ -3489,6 +3378,11 @@ export function EmployeesPage() {
           <EmployeeForm
             key={editing === "new" ? "new" : editing.id}
             record={editing === "new" ? undefined : editing}
+            onSaved={saved => {
+              // A new file opens right away, so its login account can be created from it.
+              if (editing === "new") setDetailId(saved.id);
+              setEditing(null);
+            }}
             onClose={() => {
               if (!ops.busy) setEditing(null);
             }}
@@ -3511,55 +3405,22 @@ export function EmployeesPage() {
           />
         </Modal>
       )}
-      {creatingAccount && (
-        <CreateLoginAccount onClose={() => setCreatingAccount(false)} />
+      {creatingFor && (
+        <CreateLoginAccount employee={creatingFor} onClose={() => setCreatingFor(null)} />
       )}
       {resetting && (
-        <ResetLoginPassword
-          account={resetting}
-          onClose={() => setResetting(null)}
-        />
+        <ResetLoginPassword account={resetting} onClose={() => setResetting(null)} />
       )}
-      {detail && (
-        <Modal
-          open
-          wide
-          title={detail.name}
-          onClose={() => {
-            if (!ops.busy) setDetailId("");
+      {deleting && (
+        <DeleteEmployee
+          record={deleting}
+          account={accountOf(deleting.id)}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            setDetailId("");
           }}
-        >
-          <div className="detail-grid">
-            <div>
-              <small>المسمى</small>
-              <b>{detail.data.title || "—"}</b>
-            </div>
-            <div>
-              <small>الجوال</small>
-              <b dir="ltr">{detail.data.phone || "—"}</b>
-            </div>
-            <div>
-              <small>البريد</small>
-              <b dir="ltr">{detail.data.email || "—"}</b>
-            </div>
-            <div>
-              <small>الحالة</small>
-              <StatusBadge
-                status={detail.data.active === false ? "غير نشط" : "نشط"}
-              />
-            </div>
-          </div>
-          <RecordDetails record={detail} />
-          <Link
-            className="btn btn-secondary"
-            href={`/archive?employee=${encodeURIComponent(detail.id)}`}
-          >
-            فتح أرشيف الموظف <ArrowUpLeft size={16} />
-          </Link>
-        </Modal>
-      )}
-      {archiving && (
-        <ArchiveConfirm record={archiving} onClose={() => setArchiving(null)} />
+        />
       )}
     </div>
   );

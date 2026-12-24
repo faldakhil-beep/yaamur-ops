@@ -63,7 +63,7 @@ function writePreviewKey(id: string | null) {
     // Preview simply will not survive a reload.
   }
 }
-const roleLabel = (data: Record<string, any>) =>
+export const roleLabel = (data: Record<string, any>) =>
   data.scope === "executive"
     ? "المدير التنفيذي · اطلاع فقط"
     : data.scope === "donor"

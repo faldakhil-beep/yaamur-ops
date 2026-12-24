@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Copy, KeyRound, UserPlus } from "lucide-react";
-import type { OpsUser } from "@shared/ops";
+import type { OpsRecord, OpsUser } from "@shared/ops";
 import { useOps } from "@/contexts/OpsContext";
 import { isPreviewMode, PREVIEW_READ_ONLY } from "@/lib/ops-api";
 import { Field, InfoNotice, Modal } from "@/components/ops/ui";
@@ -67,26 +67,26 @@ function OneTimePassword({
   );
 }
 
-export function CreateLoginAccount({ onClose }: { onClose: () => void }) {
-  const { records, users, refresh } = useOps();
-  const linked = new Set(users.map(u => u.employeeId).filter(Boolean));
-  const candidates = records.filter(
-    r => r.kind === "employee" && !r.archivedAt && r.data.active === true && !linked.has(r.id)
-  );
-  const [employeeId, setEmployeeId] = useState("");
-  const [email, setEmail] = useState("");
+/** Opened from the employee's own file, so the employee is already chosen. */
+export function CreateLoginAccount({
+  employee,
+  onClose,
+}: {
+  employee: OpsRecord;
+  onClose: () => void;
+}) {
+  const { refresh } = useOps();
+  const [email, setEmail] = useState(String(employee.data.email || ""));
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<{ name: string; email: string; password: string } | null>(
     null
   );
-  const employee = candidates.find(r => r.id === employeeId);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (pending) return;
     setError("");
-    if (!employee) return setError("اختر ملف الموظف.");
     if (!email.trim()) return setError("اكتب البريد الإلكتروني.");
     setPending(true);
     try {
@@ -111,28 +111,10 @@ export function CreateLoginAccount({ onClose }: { onClose: () => void }) {
       ) : (
         <form onSubmit={e => void submit(e)}>
           <InfoNotice>
-            يرى الموظف بعد الدخول مساجده المسجلة في ملفه فقط، ويرفع لها طلبات الصيانة.
+            حساب دخول لـ <b>{employee.name}</b>. يُستخدم البريد اسمًا للدخول فقط، ولا
+            تُرسل المنصة إليه رسائل، فاختر بريدًا يسهل على الموظف كتابته.
           </InfoNotice>
           <div className="form-grid">
-            <Field label="ملف الموظف" required>
-              <select
-                value={employeeId}
-                required
-                onChange={e => {
-                  setEmployeeId(e.target.value);
-                  const r = candidates.find(c => c.id === e.target.value);
-                  if (r && !email && typeof r.data.email === "string") setEmail(r.data.email);
-                }}
-              >
-                <option value="">اختر الموظف</option>
-                {candidates.map(r => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                    {r.data.title ? ` — ${r.data.title}` : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
             <Field label="البريد الإلكتروني للدخول" required>
               <input
                 type="email"
@@ -144,11 +126,6 @@ export function CreateLoginAccount({ onClose }: { onClose: () => void }) {
               />
             </Field>
           </div>
-          {!candidates.length && (
-            <InfoNotice tone="amber">
-              كل ملفات الموظفين النشطة مرتبطة بحسابات. أضف ملف موظف أولًا من «إضافة موظف».
-            </InfoNotice>
-          )}
           {error && (
             <p className="error-text" role="alert">
               {error}
