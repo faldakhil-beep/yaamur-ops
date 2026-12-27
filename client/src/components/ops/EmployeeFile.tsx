@@ -90,13 +90,23 @@ export function dutiesOf(record: OpsRecord, records: OpsRecord[]) {
       r.assigneeId === record.id &&
       ["نشط", "معتمد"].includes(r.status)
   );
-  const visitDays = schedules.flatMap(s =>
+  const daysOf = (s: OpsRecord): number[] =>
     s.data.frequency === "daily"
       ? [0, 1, 2, 3, 4, 5, 6]
       : Array.isArray(s.data.weekdays)
         ? s.data.weekdays.map(Number)
-        : []
-  );
+        : [];
+  // The mosques to visit on each day, as the visit schedule says.
+  const visits = WEEKDAY_LABELS.map((day, d) => ({
+    day,
+    mosques: [
+      ...new Set(
+        schedules
+          .filter(s => daysOf(s).includes(d))
+          .flatMap(s => (Array.isArray(s.data.mosqueIds) ? s.data.mosqueIds : []))
+      ),
+    ].map(id => records.find(r => r.id === id)?.name ?? "مسجد غير معروف"),
+  })).filter(v => v.mosques.length);
   const daily: DailyTaskTemplate[] = Array.isArray(record.data.dailyTasks)
     ? record.data.dailyTasks
     : [];
@@ -105,9 +115,10 @@ export function dutiesOf(record: OpsRecord, records: OpsRecord[]) {
       ? [
           {
             id: "visits",
-            name: "زيارة ميدانية للمسجد (حسب الجدول)",
-            note: "تتضمن تعبئة المحضر، وتكتمل برفعه.",
-            days: daysLabel(visitDays),
+            name: "زيارة ميدانية وتعبئة المحضر",
+            note: "",
+            days: "",
+            visits,
           },
         ]
       : []),
@@ -116,6 +127,7 @@ export function dutiesOf(record: OpsRecord, records: OpsRecord[]) {
       name: t.name,
       note: t.description ?? "",
       days: daysLabel(t.weekdays ?? []),
+      visits: [],
     })),
   ];
 }
@@ -361,8 +373,18 @@ export function EmployeeFileModal({
                   <div>
                     <b>{d.name}</b>
                     {d.note && <p>{d.note}</p>}
+                    {d.visits.length > 0 && (
+                      <dl className="emp-duty-visits">
+                        {d.visits.map(v => (
+                          <div key={v.day}>
+                            <dt>{v.day}</dt>
+                            <dd>{v.mosques.join("، ")}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
                   </div>
-                  <span className="emp-duty-days">{d.days}</span>
+                  {d.days && <span className="emp-duty-days">{d.days}</span>}
                 </li>
               ))}
             </ol>

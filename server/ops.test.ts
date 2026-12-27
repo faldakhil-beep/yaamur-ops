@@ -1,3 +1,4 @@
+import { visitTaskName } from "../shared/ops";
 import { createHash } from "node:crypto";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1780,6 +1781,12 @@ describe("stock and workflow pure validation", () => {
       uniqueKey: `schedule-task:s:${today}`,
       data: { type: "زيارة مسجد", taskType: "زيارة مسجد" },
     });
+    expect(inserts.find(r => r.kind === "task")?.name).toBe(
+      visitTaskName(["m"])
+    );
+    expect(visitTaskName(["جامع أ", "مسجد ب"])).toBe(
+      "زيارة ميدانية لجامع أ ومسجد ب، وتعبئة المحضر"
+    );
     expect(inserts.find(r => r.kind === "visit")?.uniqueKey).toBe(
       `schedule-visit:s:${today}:m`
     );
