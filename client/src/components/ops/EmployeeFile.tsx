@@ -12,7 +12,7 @@ import {
   Trash2,
   UserPlus,
 } from "lucide-react";
-import { WEEKDAY_LABELS, type DailyTaskTemplate, type OpsRecord, type OpsUser } from "@shared/ops";
+import { WEEKDAY_LABELS, hasMaintenanceStatusPermission, type DailyTaskTemplate, type OpsRecord, type OpsUser } from "@shared/ops";
 import { hasVisitReportPermission } from "@shared/visit-report";
 import { roleLabel, useOps } from "@/contexts/OpsContext";
 import { api } from "@/lib/ops-api";
@@ -257,6 +257,7 @@ export function EmployeeFileModal({
   const duties = dutiesOf(record, ops.records);
   const permissions = [
     hasVisitReportPermission(record) && "محضر الزيارة الميدانية",
+    hasMaintenanceStatusPermission(record) && "تحديث حالة طلبات الصيانة",
     record.data.finance === true && "المالية والفواتير",
   ].filter(Boolean);
   return (

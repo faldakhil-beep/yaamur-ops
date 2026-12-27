@@ -14,6 +14,8 @@ import {
 } from "../drizzle/schema";
 import {
   MAINTENANCE_STAGES,
+  hasMaintenanceStatusPermission,
+  maintenanceStatusOptions,
   MAINTENANCE_STATUSES,
   MAINTENANCE_REJECTED,
   TASK_TYPES,
@@ -197,6 +199,7 @@ const employeeDataKeys: Partial<Record<EntityKind, string[]>> = {
     "active",
     "scope",
     "visitReports",
+    "maintenanceStatus",
     "finance",
   ],
   task: [
@@ -913,16 +916,22 @@ export function validateMaintenanceTransition(
   admin: boolean,
   emergency: boolean,
   reason: string | undefined,
-  proofCount: number
+  proofCount: number,
+  granted = false
 ) {
   // Six-stage flow (owner decision 2026-12-13): the admin may move a request to any stage
   // (or reject it) with a documented note. Owner decision 2026-12-15: staff (field monitor
   // included) no longer report work as done; every status change is the admin's.
+  // Owner decision 2026-12-27: except accounts granted data.maintenanceStatus, which may set
+  // any stage but the final review and the rejection.
   if (!MAINTENANCE_STATUSES.includes(before)) fail("مرحلة صيانة غير صحيحة");
   if (before === after) return;
   if (!MAINTENANCE_STAGES.includes(after) && after !== MAINTENANCE_REJECTED)
     fail("مرحلة صيانة غير صحيحة");
-  if (!admin) fail("تغيير حالة الطلب لمسؤول التشغيل فقط", "FORBIDDEN");
+  if (!admin && !granted)
+    fail("تغيير حالة الطلب لمسؤول التشغيل فقط أو لمن منحه الصلاحية", "FORBIDDEN");
+  if (!admin && !maintenanceStatusOptions(before, false).includes(after))
+    fail("المراجعة النهائية ورفض الطلب لمسؤول التشغيل فقط", "FORBIDDEN");
   if (after === "تمت المراجعة" && before !== "مكتمل")
     fail("لا تجوز المراجعة قبل الاكتمال");
   if (emergency && !reason?.trim())
@@ -953,7 +962,10 @@ async function applyMaintenanceStage(
     user.role === "admin",
     after.data.emergencyApproved === true,
     after.data.emergencyReason,
-    proofCount
+    proofCount,
+    user.role !== "admin" &&
+      before.status !== after.status &&
+      hasMaintenanceStatusPermission(await activeProfileOf(db, user))
   );
   if (before.status !== after.status) {
     if (!note.trim()) fail("ملاحظة المرحلة مطلوبة");
@@ -1160,12 +1172,16 @@ function validateRecord(r: OpsRecord) {
     if (r.data.visitReports === undefined) r.data.visitReports = false;
     if (typeof r.data.visitReports !== "boolean")
       fail("صلاحية محضر الزيارة يجب أن تكون قيمة منطقية");
+    if (r.data.maintenanceStatus === undefined) r.data.maintenanceStatus = false;
+    if (typeof r.data.maintenanceStatus !== "boolean")
+      fail("صلاحية تحديث حالة الصيانة يجب أن تكون قيمة منطقية");
     if (r.data.finance === undefined) r.data.finance = false;
     if (typeof r.data.finance !== "boolean")
       fail("صلاحية المالية يجب أن تكون قيمة منطقية");
     // Read-only and contractor accounts never fill reports or touch finance.
     if (["donor", "contractor", "executive"].includes(r.data.scope)) {
       r.data.visitReports = false;
+      r.data.maintenanceStatus = false;
       r.data.finance = false;
     }
   }
@@ -1211,7 +1227,8 @@ async function assertOwnNewPhotos(
     if (
       !file ||
       file.recordId !== recordId ||
-      file.createdBy !== actual.id ||
+      // Their own upload, or a photo already shown on this request (e.g. the contractor's).
+      (file.createdBy !== actual.id && !(before && requestPhoto(before, id))) ||
       !file.mimeType.startsWith("image/")
     )
       fail("صورة غير صالحة لهذا الطلب", "FORBIDDEN");

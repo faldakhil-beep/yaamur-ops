@@ -127,6 +127,35 @@ export const MAINTENANCE_STATUSES = [
   MAINTENANCE_REJECTED,
   ...LEGACY_MAINTENANCE_STATUSES,
 ];
+/**
+ * Owner decision 2026-12-27: employee accounts the admin grants it to (the field monitor) may
+ * update a request's status. The final review and the rejection stay with the admin, and a
+ * request the admin closed that way is no longer theirs to move.
+ */
+export const MAINTENANCE_STATUS_PERMISSION_LABEL = "صلاحية تحديث حالة طلبات الصيانة";
+export function hasMaintenanceStatusPermission(
+  profile: { kind?: string; archivedAt?: string | null; data?: Record<string, any> } | null | undefined
+): boolean {
+  return (
+    !!profile &&
+    profile.kind === "employee" &&
+    !profile.archivedAt &&
+    profile.data?.active === true &&
+    profile.data?.maintenanceStatus === true &&
+    !["donor", "contractor", "executive"].includes(profile.data?.scope)
+  );
+}
+const ADMIN_ONLY_STAGES = ["تمت المراجعة", MAINTENANCE_REJECTED];
+/** The statuses a request may be moved to, for the admin or for a granted employee. */
+export function maintenanceStatusOptions(status: string, admin: boolean): string[] {
+  if (!admin && ADMIN_ONLY_STAGES.includes(status)) return [];
+  return [...MAINTENANCE_STAGES, MAINTENANCE_REJECTED].filter(
+    s =>
+      s !== status &&
+      (s !== "تمت المراجعة" || status === "مكتمل") &&
+      (admin || !ADMIN_ONLY_STAGES.includes(s))
+  );
+}
 export const TASK_TYPES = [
   "زيارة مسجد",
   "تحديث طلبات الصيانة",

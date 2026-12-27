@@ -51,7 +51,10 @@ import {
 } from "@/components/ops/ui";
 import { TranslatedNote } from "@/components/ops/Translated";
 import {
-  MAINTENANCE_STAGES,
+  MAINTENANCE_REJECTED,
+  MAINTENANCE_STATUS_PERMISSION_LABEL,
+  hasMaintenanceStatusPermission,
+  maintenanceStatusOptions,
   TASK_TYPES,
   WEEKDAY_LABELS,
   todayRiyadh,
@@ -583,6 +586,10 @@ function MaintenanceUpdates({ task }: { task: OpsRecord }) {
   const ops = useOps();
   const action = useAction();
   const available = active(ops.records, "maintenance");
+  const admin = seesAll(ops.user);
+  const canSetStatus =
+    admin ||
+    hasMaintenanceStatusPermission(ops.records.find(r => r.id === ops.user?.employeeId));
   const [drafts, setDrafts] = useState<MaintenanceDraft[]>([]);
   const [selected, setSelected] = useState("");
   const [message, setMessage] = useState("");
@@ -723,7 +730,10 @@ function MaintenanceUpdates({ task }: { task: OpsRecord }) {
               </button>
             </div>
             <div className="form-grid">
-              <Field label="الحالة">
+              <Field
+                label="الحالة"
+                hint={canSetStatus ? "لتحويله إلى «مكتمل» افتح الطلب وأرفق صورة الإنجاز." : undefined}
+              >
                 <select
                   value={row.status}
                   onChange={e => update(row.id, { status: e.target.value })}
@@ -731,16 +741,12 @@ function MaintenanceUpdates({ task }: { task: OpsRecord }) {
                   {[
                     ...new Set([
                       row.status,
-                      // Admin: any stage except review-before-done and «مكتمل» (needs photos,
-                      // done from the request page). Staff: no status changes (2026-12-15).
-                      ...(seesAll(ops.user)
-                        ? MAINTENANCE_STAGES.filter(
-                            s =>
-                              s !== "مكتمل" &&
-                              (s !== "تمت المراجعة" ||
-                                available.find(r => r.id === row.id)?.status ===
-                                  "مكتمل")
-                          )
+                      // «مكتمل» needs photos, so it is set from the request page only.
+                      ...(canSetStatus
+                        ? maintenanceStatusOptions(
+                            available.find(r => r.id === row.id)?.status ?? row.status,
+                            admin
+                          ).filter(s => s !== "مكتمل" && s !== MAINTENANCE_REJECTED)
                         : []),
                     ]),
                   ].map(s => (
@@ -2671,6 +2677,9 @@ function EmployeeForm({
     Array.isArray(record?.data.dailyTasks) ? record.data.dailyTasks : []
   );
   const [visitReports, setVisitReports] = useState(record?.data.visitReports === true);
+  const [maintenanceStatus, setMaintenanceStatus] = useState(
+    record?.data.maintenanceStatus === true
+  );
   const [finance, setFinance] = useState(record?.data.finance === true);
   const mosquesList = active(ops.records, "mosque");
   const institutionsList = active(ops.records, "institution");
@@ -2704,6 +2713,8 @@ function EmployeeForm({
                   ? {
                       visitReports:
                         false === ["donor", "contractor", "executive"].includes(scope) && visitReports,
+                      maintenanceStatus:
+                        !["donor", "contractor", "executive"].includes(scope) && maintenanceStatus,
                       finance: !["donor", "contractor", "executive"].includes(scope) && finance,
                       dailyTasks: ["donor", "contractor", "executive"].includes(scope) ? [] : dailyTasks.map(t => ({
                         ...t,
@@ -2827,6 +2838,20 @@ function EmployeeForm({
                   <select
                     value={visitReports ? "yes" : "no"}
                     onChange={e => setVisitReports(e.target.value === "yes")}
+                  >
+                    <option value="no">غير مفعّلة</option>
+                    <option value="yes">مفعّلة</option>
+                  </select>
+                </Field>
+              )}
+              {scope !== "donor" && scope !== "contractor" && scope !== "executive" && (
+                <Field
+                  label={MAINTENANCE_STATUS_PERMISSION_LABEL}
+                  hint="تسمح بتحديث حالة طلبات الصيانة ضمن نطاقه حتى «مكتمل» مع صورة الإنجاز. المراجعة النهائية والرفض للمدير."
+                >
+                  <select
+                    value={maintenanceStatus ? "yes" : "no"}
+                    onChange={e => setMaintenanceStatus(e.target.value === "yes")}
                   >
                     <option value="no">غير مفعّلة</option>
                     <option value="yes">مفعّلة</option>

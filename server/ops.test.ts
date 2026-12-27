@@ -1871,6 +1871,57 @@ describe("stock and workflow pure validation", () => {
       )
     ).not.toThrow();
   });
+  describe("status permission granted to an employee (owner decision 2026-12-27)", () => {
+    const file = (createdBy: number, id = "f1") => ({ id, recordId: "r1", mimeType: "image/jpeg", createdBy });
+    const setup = (status: string, granted: boolean, files: any[] = [], data = {}) =>
+      fakeDb(
+        employee,
+        [
+          record("m1", "mosque"),
+          record(employee.employeeId!, "employee", {
+            data: { active: true, scope: "all", supervisesAllMosques: true, maintenanceStatus: granted },
+          }),
+          record("r1", "maintenance", { status, mosqueId: "m1", data }),
+        ],
+        [],
+        undefined,
+        undefined,
+        files
+      );
+    const move = (status: string, data?: Record<string, any>) =>
+      opsRouter.createCaller(ctx(employee)).transition({ id: "r1", status, note: "تحديث", data });
+    it("moves a request and records who did it; refused without the grant", async () => {
+      const { writes } = setup("مقبول", true);
+      const moved = await move("قيد التنفيذ");
+      expect(moved.status).toBe("قيد التنفيذ");
+      const row = writes.mock.calls.find(c => c[1] === opsRecords)![2];
+      expect(row.data.history.at(-1)).toMatchObject({ status: "قيد التنفيذ", actorId: employee.id });
+      const denied = setup("مقبول", false);
+      await expect(move("قيد التنفيذ")).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(denied.writes).not.toHaveBeenCalled();
+    });
+    it("leaves the final review, the rejection and requests closed by them to the admin", async () => {
+      for (const [from, to] of [
+        ["مكتمل", "تمت المراجعة"],
+        ["جديد", "مرفوض"],
+        ["تمت المراجعة", "قيد التنفيذ"],
+        ["مرفوض", "جديد"],
+      ]) {
+        setup(from, true);
+        await expect(move(to)).rejects.toThrow("لمسؤول التشغيل فقط");
+      }
+    });
+    it("completes only with a photo of their own or one already shown on the request", async () => {
+      setup("قيد التنفيذ", true);
+      await expect(move("مكتمل")).rejects.toThrow("صور إنجاز");
+      setup("قيد التنفيذ", true, [file(employee.id)]);
+      expect((await move("مكتمل", { completionImages: ["f1"] })).status).toBe("مكتمل");
+      setup("قيد التنفيذ", true, [file(99)], { contractorImages: ["f1"] });
+      expect((await move("مكتمل", { completionImages: ["f1"] })).status).toBe("مكتمل");
+      setup("قيد التنفيذ", true, [file(99)]);
+      await expect(move("مكتمل", { completionImages: ["f1"] })).rejects.toThrow("صورة غير صالحة");
+    });
+  });
   it("a submitted visit report marks the visit «منفذة» once, keeping its history", () => {
     const actor = { id: 7, name: "مراقب" };
     const done = visitDoneColumns(

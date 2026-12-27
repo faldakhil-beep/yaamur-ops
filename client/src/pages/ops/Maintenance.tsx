@@ -27,6 +27,8 @@ import {
 import {
   MAINTENANCE_STAGES,
   MAINTENANCE_REJECTED,
+  hasMaintenanceStatusPermission,
+  maintenanceStatusOptions,
   todayRiyadh,
   type AuditEntry,
   type OpsFile,
@@ -967,8 +969,8 @@ function WorkflowTimeline({ record }: { record: OpsRecord }) {
 }
 
 /**
- * «تغيير الحالة»: the admin picks any of the six stages (or rejects) with a short note;
- * staff can only report in-progress work as done. «مكتمل» needs at least one completion photo.
+ * «تغيير الحالة»: the admin picks any stage (or rejects) with a short note; a granted employee
+ * picks any stage but the final review. «مكتمل» needs at least one completion photo.
  */
 function StatusChanger({
   record,
@@ -978,15 +980,11 @@ function StatusChanger({
   onDone: () => void;
 }) {
   const { user, transition, busy } = useOps();
-  const admin = seesAll(user);
-  const options = admin
-    ? [...MAINTENANCE_STAGES, MAINTENANCE_REJECTED].filter(
-        s =>
-          s !== record.status &&
-          (s !== "تمت المراجعة" || record.status === "مكتمل")
-      )
-    : [];
-  const [target, setTarget] = useState(options[0] ?? "");
+  const options = maintenanceStatusOptions(record.status, seesAll(user));
+  const next = nextStageOf(record);
+  const [target, setTarget] = useState(
+    next && options.includes(next) ? next : (options[0] ?? "")
+  );
   const [note, setNote] = useState("");
   const [files, setFiles] = useState<OpsFile[]>([]);
   const [proofIds, setProofIds] = useState<string[]>([]);
@@ -1408,7 +1406,11 @@ function MaintenanceDetails({
   const materials = materialsOf(record);
   const [changingStatus, setChangingStatus] = useState(false);
   const canChangeStatus =
-    !record.archivedAt && admin && !isReadOnlyAccount(user);
+    !record.archivedAt &&
+    !isReadOnlyAccount(user) &&
+    (admin ||
+      (hasMaintenanceStatusPermission(records.find(r => r.id === user?.employeeId)) &&
+        maintenanceStatusOptions(record.status, false).length > 0));
   // Photos uploaded through «الصور والمستندات» that aren't already shown in a photo strip above.
   const [attached, setAttached] = useState<OpsFile[]>([]);
   const shown = new Set(

@@ -2739,3 +2739,6 @@ body.exec-readonly input[type="file"] {
 .emp-duty-visits > div { display: flex; gap: 12px; padding: 8px 12px; border-radius: 8px; background: #f3f6f1; }
 .emp-duty-visits dt { flex: 0 0 64px; font-size: 14px; color: var(--green-deep); -webkit-text-stroke: 0.35px currentColor; }
 .emp-duty-visits dd { margin: 0; font-size: 14.5px; color: #14261d; }
+@media (max-width: 640px) {
+  .panel-head, .panel-head .row-actions { flex-wrap: wrap; }
+}
