@@ -12,7 +12,7 @@ import {
   Trash2,
   UserPlus,
 } from "lucide-react";
-import type { OpsRecord, OpsUser } from "@shared/ops";
+import { WEEKDAY_LABELS, type DailyTaskTemplate, type OpsRecord, type OpsUser } from "@shared/ops";
 import { hasVisitReportPermission } from "@shared/visit-report";
 import { roleLabel, useOps } from "@/contexts/OpsContext";
 import { api } from "@/lib/ops-api";
@@ -72,6 +72,52 @@ function Identity({ record, large = false }: { record: OpsRecord; large?: boolea
       <StatusBadge status={record.data.active === false ? "غير نشط" : "نشط"} />
     </div>
   );
+}
+
+const daysLabel = (days: number[]) => {
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  if (sorted.length === 7) return "كل يوم";
+  return sorted.join() === "0,1,2,3,4"
+    ? "من الأحد إلى الخميس"
+    : sorted.map(d => WEEKDAY_LABELS[d]).join("، ");
+};
+/** The duties assigned to the employee: scheduled visits count as one duty, then the daily tasks. */
+export function dutiesOf(record: OpsRecord, records: OpsRecord[]) {
+  const schedules = records.filter(
+    r =>
+      r.kind === "schedule" &&
+      !r.archivedAt &&
+      r.assigneeId === record.id &&
+      ["نشط", "معتمد"].includes(r.status)
+  );
+  const visitDays = schedules.flatMap(s =>
+    s.data.frequency === "daily"
+      ? [0, 1, 2, 3, 4, 5, 6]
+      : Array.isArray(s.data.weekdays)
+        ? s.data.weekdays.map(Number)
+        : []
+  );
+  const daily: DailyTaskTemplate[] = Array.isArray(record.data.dailyTasks)
+    ? record.data.dailyTasks
+    : [];
+  return [
+    ...(schedules.length
+      ? [
+          {
+            id: "visits",
+            name: "زيارة ميدانية للمسجد (حسب الجدول)",
+            note: "تتضمن تعبئة المحضر، وتكتمل برفعه.",
+            days: daysLabel(visitDays),
+          },
+        ]
+      : []),
+    ...daily.map(t => ({
+      id: t.id,
+      name: t.name,
+      note: t.description ?? "",
+      days: daysLabel(t.weekdays ?? []),
+    })),
+  ];
 }
 
 function Performance({ value }: { value: EmployeePerformance }) {
@@ -196,6 +242,7 @@ export function EmployeeFileModal({
 }) {
   const ops = useOps();
   const manage = canManage && !record.archivedAt;
+  const duties = dutiesOf(record, ops.records);
   const permissions = [
     hasVisitReportPermission(record) && "محضر الزيارة الميدانية",
     record.data.finance === true && "المالية والفواتير",
@@ -301,6 +348,24 @@ export function EmployeeFileModal({
                 )}
               </div>
             )}
+          </section>
+        )}
+
+        {duties.length > 0 && (
+          <section>
+            <h4>المهام المسندة</h4>
+            <ol className="emp-duties">
+              {duties.map((d, i) => (
+                <li key={d.id}>
+                  <span className="emp-duty-no">{num(i + 1)}</span>
+                  <div>
+                    <b>{d.name}</b>
+                    {d.note && <p>{d.note}</p>}
+                  </div>
+                  <span className="emp-duty-days">{d.days}</span>
+                </li>
+              ))}
+            </ol>
           </section>
         )}
 

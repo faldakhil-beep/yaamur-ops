@@ -148,7 +148,7 @@ export const VISIT_TASK_DESCRIPTION =
   "زيارة المسجد وتعبئة محضر الزيارة ورفعه للاعتماد. تكتمل المهمة تلقائيًا عند رفع محضر كل مسجد، وتُرفع طلبات الصيانة المحددة في المحضر عند اعتماده.";
 /** One wording for every field visit task. */
 export function visitTaskName(mosqueNames: string[]): string {
-  return `زيارة ميدانية وتعبئة المحضر — ${mosqueNames.join("، ")}`.slice(0, 500);
+  return `زيارة ميدانية للمسجد وتعبئة المحضر — ${mosqueNames.join("، ")}`.slice(0, 500);
 }
 /** Recurring daily task template, stored on the employee profile as data.dailyTasks. */
 export interface DailyTaskTemplate {
