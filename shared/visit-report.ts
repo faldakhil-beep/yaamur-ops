@@ -157,6 +157,9 @@ export const REPORT_PENDING = "بانتظار الاعتماد النهائي";
 export const REPORT_APPROVED = "معتمد";
 export const REPORT_STATUSES = [REPORT_DRAFT, REPORT_PENDING, REPORT_APPROVED] as const;
 export type ReportStatus = (typeof REPORT_STATUSES)[number];
+/** Submitted by the monitor (or already approved): this is what completes a visit. */
+export const isReportFiled = (r: { status?: string } | null | undefined) =>
+  r?.status === REPORT_PENDING || r?.status === REPORT_APPROVED;
 export const isPendingReport = (r: { status?: string } | null | undefined) =>
   r?.status === REPORT_PENDING;
 

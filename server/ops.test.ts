@@ -1090,6 +1090,7 @@ describe("employee scopes and IDOR", () => {
     expect(saved.data.dailyTasks).toHaveLength(1);
     for (const bad of [
       [{ ...tpl, type: "زيارة مسجد" }],
+      [{ ...tpl, type: "زيارة ميدانية حسب الجدول" }],
       [{ ...tpl, weekdays: [] }],
       [{ ...tpl, weekdays: [7] }],
       [{ ...tpl, name: " " }],
@@ -2248,6 +2249,60 @@ describe("task and linked visit integrity", () => {
     ).rejects.toThrow();
     expect(writes).not.toHaveBeenCalled();
   });
+  it("completes a visit task only when every mosque's report is filed, for the admin too", async () => {
+    const withReport = (v: OpsRecord, status?: string) => ({
+      ...v,
+      data: { ...v.data, ...(status ? { report: { status } } : {}) },
+    });
+    for (const actor of [employee, admin])
+      for (const second of [undefined, "مسودة"]) {
+        const { writes } = fakeDb(actor, [
+          task,
+          withReport(visits[0], "معتمد"),
+          withReport(visits[1], second),
+          ...directory,
+        ]);
+        await expect(
+          opsRouter
+            .createCaller(ctx(actor))
+            .completeTask({ id: task.id, note: "إنجاز" })
+        ).rejects.toThrow(/محضر/);
+        expect(writes).not.toHaveBeenCalled();
+      }
+  });
+  it("refuses marking a visit done by hand without its report", async () => {
+    const { writes } = fakeDb(admin, [task, ...visits, ...directory]);
+    await expect(
+      opsRouter.createCaller(ctx(admin)).save({
+        id: "v1",
+        kind: "visit",
+        name: "v1",
+        status: "منفذة",
+        data: { notes: "تمت" },
+      })
+    ).rejects.toThrow(/محضر/);
+    expect(writes).not.toHaveBeenCalled();
+  });
+  it("creates one linked visit per mosque for a manually added visit task", async () => {
+    const { writes } = fakeDb(admin, directory);
+    const saved = await opsRouter.createCaller(ctx(admin)).save({
+      kind: "task",
+      name: "زيارة",
+      status: "مطلوب",
+      assigneeId: "employee-2",
+      mosqueId: "m1",
+      date: today,
+      dueDate: today,
+      data: { type: "زيارة مسجد", taskType: "زيارة مسجد", mosqueIds: ["m1", "m2"] },
+    });
+    const created = writes.mock.calls
+      .filter(c => c[0] === "insert" && c[1] === opsRecords)
+      .map(c => c[2])
+      .filter(r => r.kind === "visit");
+    expect(created.map(v => v.mosqueId).sort()).toEqual(["m1", "m2"]);
+    expect(created.every(v => v.data.taskId === saved.id && v.date === today)).toBe(true);
+    expect(saved.data.visitIds).toHaveLength(2);
+  });
   it("preserves finalized visit evidence and pending visit documentation and keeps repeat completion idempotent", async () => {
     const finalVisit = {
       ...visits[0],
@@ -2257,12 +2312,17 @@ describe("task and linked visit integrity", () => {
         ...visits[0].data,
         completionNote: "إثبات سابق",
         completionImages: ["proof"],
+        report: { status: "معتمد" },
       },
+    };
+    const filedVisit = {
+      ...visits[1],
+      data: { ...visits[1].data, report: { status: "بانتظار الاعتماد النهائي" } },
     };
     const { writes } = fakeDb(employee, [
       task,
       finalVisit,
-      visits[1],
+      filedVisit,
       ...directory,
     ]);
     const completed = await opsRouter

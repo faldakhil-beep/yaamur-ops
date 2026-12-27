@@ -138,6 +138,18 @@ export const TASK_TYPES = [
   "نظافة المسجد",
   "مهام إدارية أخرى",
 ];
+/** The field visit task: one task per visit day, closed only by the visit reports (owner decision 2026-12-27). */
+export const VISIT_TASK_TYPE = "زيارة مسجد";
+/** Types offered for recurring daily tasks; visits come from the visit schedule only, never twice. */
+export const DAILY_TASK_TYPES = TASK_TYPES.filter(
+  t => ![VISIT_TASK_TYPE, "زيارة ميدانية حسب الجدول"].includes(t)
+);
+export const VISIT_TASK_DESCRIPTION =
+  "زيارة المسجد وتعبئة محضر الزيارة ورفعه للاعتماد. تكتمل المهمة تلقائيًا عند رفع محضر كل مسجد، وتُرفع طلبات الصيانة المحددة في المحضر عند اعتماده.";
+/** One wording for every field visit task. */
+export function visitTaskName(mosqueNames: string[]): string {
+  return `زيارة ميدانية وتعبئة المحضر — ${mosqueNames.join("، ")}`.slice(0, 500);
+}
 /** Recurring daily task template, stored on the employee profile as data.dailyTasks. */
 export interface DailyTaskTemplate {
   id: string;

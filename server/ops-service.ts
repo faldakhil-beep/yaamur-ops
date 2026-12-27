@@ -17,8 +17,13 @@ import {
   MAINTENANCE_STATUSES,
   MAINTENANCE_REJECTED,
   TASK_TYPES,
+  DAILY_TASK_TYPES,
+  VISIT_TASK_DESCRIPTION,
+  VISIT_TASK_TYPE,
+  isDone,
   isExecutiveProfile,
   todayRiyadh,
+  visitTaskName,
   type AuditEntry,
   type DailyTaskTemplate,
   type EntityKind,
@@ -32,6 +37,7 @@ import {
   checkVisitReport,
   hasVisitReportPermission,
   isPendingReport,
+  isReportFiled,
   reportImageIds,
   reportScore,
   type VisitReport,
@@ -987,8 +993,8 @@ export function validateDailyTasks(value: unknown): void {
     ids.add(t.id);
     if (typeof t.name !== "string" || !t.name.trim() || t.name.length > 200)
       fail("اسم المهمة اليومية مطلوب وبحد أقصى 200 حرف");
-    if (!TASK_TYPES.includes(t.type) || t.type === "زيارة مسجد")
-      fail("نوع المهمة اليومية غير صحيح");
+    if (!DAILY_TASK_TYPES.includes(t.type))
+      fail("نوع المهمة اليومية غير صحيح؛ الزيارات تأتي من جدول الزيارات فقط");
     if (t.description !== undefined && (typeof t.description !== "string" || t.description.length > 2000))
       fail("وصف المهمة اليومية بحد أقصى 2000 حرف");
     if (
@@ -1610,7 +1616,25 @@ export async function saveOpsRecord(
         !!before
       );
     }
+    // Owner decision 2026-12-27: a visit is done only by filing its report, for every role.
+    if (
+      after.kind === "visit" &&
+      isDone(after) &&
+      !(before && isDone(before)) &&
+      !isReportFiled(after.data.report)
+    )
+      fail("تصبح الزيارة منفذة عند رفع محضرها فقط؛ عبّئ المحضر ثم ارفعه للاعتماد");
     await persist(tx, after, !!before);
+    if (
+      !before &&
+      after.kind === "task" &&
+      (after.data.type ?? after.data.taskType) === VISIT_TASK_TYPE
+    ) {
+      const mosques: OpsRecord[] = [];
+      for (const id of new Set(mosqueLinks(after)))
+        mosques.push(serializeRecord(await entity(tx, id, "mosque")));
+      if (mosques.length) await createTaskVisits(tx, actual, after, mosques);
+    }
     if (
       after.kind === "supply" &&
       after.status === "معتمد" &&
@@ -2915,6 +2939,12 @@ async function completeTaskIn(
     .filter(v => v.data.taskId === before.id)
     .map(serializeRecord);
   validateVisitTaskCompletion(after, linkedVisits);
+  if (
+    (after.data.type ?? after.data.taskType) === VISIT_TASK_TYPE &&
+    (!linkedVisits.length ||
+      linkedVisits.some(v => !isReportFiled(v.data.report)))
+  )
+    fail("تكتمل مهمة الزيارة برفع محضر كل مسجد فيها؛ عبّئ المحضر ثم ارفعه للاعتماد");
   await persist(tx, after, exists);
   for (const oldVisit of linkedVisits) {
     if (
@@ -3023,6 +3053,48 @@ export async function removeRecord(user: OpsActor, id: string) {
     return { success: true as const };
   });
 }
+/** One visit (and so one report) per mosque of a visit task; links them through data.visitIds. */
+async function createTaskVisits(
+  tx: Tx,
+  actual: OpsActor,
+  task: OpsRecord,
+  mosques: { id: string; name: string; institutionId: string | null }[],
+  keyOf?: (mosqueId: string) => string
+) {
+  const day = recordDate(task);
+  const visitIds: string[] = [];
+  for (const mosque of mosques) {
+    const visit = newRecord(actual, {
+      kind: "visit",
+      name: `${mosque.name} — ${day}`,
+      status: "مجدولة",
+      assigneeId: task.assigneeId,
+      date: day,
+      dueDate: day,
+      mosqueId: mosque.id,
+      institutionId: mosque.institutionId,
+      data: {
+        taskId: task.id,
+        ...(task.data.scheduleId ? { scheduleId: task.data.scheduleId } : {}),
+        mosqueIds: [mosque.id],
+        updatedVisit: false,
+      },
+    });
+    await persist(tx, visit, false, keyOf?.(mosque.id));
+    await auditIn(
+      tx,
+      actual,
+      visit.id,
+      task.data.scheduleId ? "schedule:generate" : "create",
+      "زيارة مرتبطة بالمهمة والتاريخ",
+      null,
+      visit
+    );
+    visitIds.push(visit.id);
+  }
+  task.data.visitIds = visitIds;
+  await persist(tx, task, true);
+}
 export async function generateVisits(
   user: OpsActor,
   input: { scheduleId: string; from: string; to: string }
@@ -3090,7 +3162,7 @@ export async function generateVisits(
       };
       const task = newRecord(actual, {
         kind: "task",
-        name: `${schedule.name} — ${day}`,
+        name: visitTaskName(mosqueRows.map(m => m.name)),
         status: "مطلوب",
         ...common,
         data: {
@@ -3098,7 +3170,7 @@ export async function generateVisits(
           type: "زيارة مسجد",
           scheduleId: schedule.id,
           mosqueIds,
-          description: schedule.data.description ?? "زيارة ميدانية مجدولة",
+          description: schedule.data.description ?? VISIT_TASK_DESCRIPTION,
         },
       });
       await persist(tx, task, false, key);
@@ -3111,41 +3183,13 @@ export async function generateVisits(
         null,
         task
       );
-      const visitIds: string[] = [];
-      for (const mosque of mosqueRows) {
-        const visit = newRecord(actual, {
-          kind: "visit",
-          name: `${mosque.name} — ${day}`,
-          status: "مجدولة",
-          ...common,
-          mosqueId: mosque.id,
-          institutionId: mosque.institutionId,
-          data: {
-            taskId: task.id,
-            scheduleId: schedule.id,
-            mosqueIds: [mosque.id],
-            updatedVisit: false,
-          },
-        });
-        await persist(
-          tx,
-          visit,
-          false,
-          `schedule-visit:${schedule.id}:${day}:${mosque.id}`
-        );
-        await auditIn(
-          tx,
-          actual,
-          visit.id,
-          "schedule:generate",
-          "زيارة مرتبطة بالمهمة والتاريخ",
-          null,
-          visit
-        );
-        visitIds.push(visit.id);
-      }
-      task.data.visitIds = visitIds;
-      await persist(tx, task, true);
+      await createTaskVisits(
+        tx,
+        actual,
+        task,
+        mosqueRows,
+        id => `schedule-visit:${schedule.id}:${day}:${id}`
+      );
       created++;
     }
     return { created };

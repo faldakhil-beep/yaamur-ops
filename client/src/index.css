@@ -2724,3 +2724,7 @@ body.exec-readonly input[type="file"] {
 .employees-page .stat-top, .employees-page .stat-note { font-size: 13px; color: #47584e; }
 .employees-page .info-notice, .employees-page .field > span, .employees-page .field small { font-size: 14px; }
 .emp-file .emp-stats { margin-bottom: 12px; }
+/* Reports of a visit task */
+.visit-reports { display: grid; gap: 10px; }
+.visit-report-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid #e3dcc8; border-radius: 12px; background: #fff; }
+.visit-report-row > b { flex: 1 1 200px; font-size: 16px; color: #1d2f27; }

@@ -59,10 +59,14 @@ import {
   type OpsRecord,
   type OpsUser,
   type SaveRecord,
+  DAILY_TASK_TYPES,
+  VISIT_TASK_TYPE,
+  visitTaskName,
 } from "@shared/ops";
 import {
   VISIT_REPORT_PERMISSION_LABEL,
   hasVisitReportPermission,
+  isReportFiled,
 } from "@shared/visit-report";
 import { FINANCE_PERMISSION_LABEL } from "@shared/finance";
 
@@ -87,7 +91,7 @@ const visitStatus = (r: OpsRecord) =>
     ? "لم يتم التحديث"
     : r.status;
 const reportActionLabel = (r: OpsRecord, canReport = true) =>
-  r.data.report?.status === "معتمد" || !canReport
+  isReportFiled(r.data.report) || !canReport
     ? "عرض المحضر"
     : r.data.report
       ? "إكمال المحضر"
@@ -397,14 +401,21 @@ function TaskForm({
     void action.perform(async () => {
       if (!TASK_TYPES.includes(type))
         throw new Error("اختر نوعاً معتمداً للمهمة.");
-      if (!name.trim() || !assignee || !due)
+      const title =
+        name.trim() ||
+        (type === VISIT_TASK_TYPE && mosques.length
+          ? visitTaskName(
+              mosques.map(id => allMosques.find(m => m.id === id)?.name || "")
+            )
+          : "");
+      if (!title || !assignee || !due)
         throw new Error("أدخل عنوان المهمة والموظف وتاريخ التنفيذ.");
       if (type === TASK_TYPES[0] && !mosques.length)
         throw new Error("اختر مسجداً واحداً على الأقل لمهمة الزيارة.");
       const result: OpsRecord = await ops.save({
         id: savedId || undefined,
         kind: "task",
-        name: name.trim(),
+        name: title,
         status: record?.status || "مطلوب",
         priority,
         date,
@@ -434,16 +445,24 @@ function TaskForm({
     <>
       <form onSubmit={submit}>
         <div className="form-grid">
-          <Field label="عنوان المهمة" required>
+          <Field
+            label="عنوان المهمة"
+            required={type !== VISIT_TASK_TYPE}
+            hint={
+              type === VISIT_TASK_TYPE
+                ? "اتركه فارغًا ليُكتب العنوان الموحد: زيارة ميدانية وتعبئة المحضر."
+                : undefined
+            }
+          >
             <input
-              required
+              required={type !== VISIT_TASK_TYPE}
               value={name}
               onChange={e => setName(e.target.value)}
             />
           </Field>
           <Field label="نوع المهمة" required>
             <select value={type} onChange={e => setType(e.target.value)}>
-              {TASK_TYPES.map(t => (
+              {[...new Set([VISIT_TASK_TYPE, ...DAILY_TASK_TYPES, type])].map(t => (
                 <option key={t}>{t}</option>
               ))}
             </select>
@@ -761,6 +780,53 @@ function MaintenanceUpdates({ task }: { task: OpsRecord }) {
     </Panel>
   );
 }
+/** A visit task has no completion form: filing the report of each mosque completes it. */
+function VisitTaskReports({ task }: { task: OpsRecord }) {
+  const ops = useOps();
+  const canReport =
+    ops.user?.role === "admin" ||
+    hasVisitReportPermission(ops.records.find(r => r.id === ops.user?.employeeId));
+  const visits = active(ops.records, "visit").filter(v => v.data.taskId === task.id);
+  const filed = visits.filter(v => isReportFiled(v.data.report)).length;
+  return (
+    <Panel
+      title="محاضر الزيارة"
+      subtitle="تكتمل المهمة تلقائيًا عند رفع محضر كل مسجد. لا حاجة إلى توثيق آخر."
+    >
+      {visits.length ? (
+        <div className="visit-reports">
+          <p>
+            <b>
+              رُفع {num(filed)} من {num(visits.length)}
+            </b>
+          </p>
+          {visits.map(v => (
+            <div key={v.id} className="visit-report-row">
+              <b>{ops.records.find(r => r.id === v.mosqueId)?.name || v.name}</b>
+              <StatusBadge status={v.data.report?.status || "لم يُعبّأ المحضر"} />
+              {(canReport || v.data.report) && (
+                <Link
+                  className={
+                    "btn " +
+                    (isReportFiled(v.data.report) || !canReport ? "btn-ghost" : "btn-primary")
+                  }
+                  href={"/visit-report/" + v.id}
+                >
+                  <FileText size={16} />
+                  {reportActionLabel(v, canReport)}
+                </Link>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">
+          لا توجد زيارة مرتبطة بهذه المهمة. أضف الزيارة من صفحة الزيارات واربطها بها.
+        </p>
+      )}
+    </Panel>
+  );
+}
 function TaskExecution({
   task,
   onClose,
@@ -832,6 +898,7 @@ function TaskExecution({
   }
   return (
     <>
+      {isVisit && <VisitTaskReports task={task} />}
       <Connections record={task} />
       <RecordDetails record={task} />
       {task.data.notes && (
@@ -873,7 +940,7 @@ function TaskExecution({
             .join("، ")}
         </p>
       )}
-      {canExecute && (
+      {canExecute && !isVisit && (
         <>
           {isUpdate && <MaintenanceUpdates task={task} />}
           <Panel
@@ -1615,13 +1682,16 @@ function VisitForm({
               onChange={e => setDate(e.target.value)}
             />
           </Field>
-          <Field label="حالة الزيارة">
+          <Field
+            label="حالة الزيارة"
+            hint="تصبح «منفذة» تلقائيًا عند رفع المحضر."
+          >
             <select
-              disabled={!admin}
+              disabled={!admin || status === "منفذة"}
               value={status}
               onChange={e => setStatus(e.target.value)}
             >
-              {["مجدولة", "منفذة", "لم يتم التحديث"].map(s => (
+              {[...new Set(["مجدولة", "لم يتم التحديث", status])].map(s => (
                 <option key={s}>{s}</option>
               ))}
             </select>
@@ -2315,20 +2385,22 @@ export function VisitsPage() {
                       label: "الإجراء",
                       render: r => (
                         <div className="row-actions">
-                          <button
-                            className="btn btn-secondary"
-                            onClick={e => {
-                              e.stopPropagation();
-                              setEditing(r);
-                            }}
-                          >
-                            تحديث الزيارة
-                          </button>
+                          {(admin || !canReport) && (
+                            <button
+                              className="btn btn-secondary"
+                              onClick={e => {
+                                e.stopPropagation();
+                                setEditing(r);
+                              }}
+                            >
+                              {admin ? "تعديل الزيارة" : "تحديث الزيارة"}
+                            </button>
+                          )}
                           {(canReport || r.data.report) && (
                             <Link
                               className={
                                 "btn " +
-                                (r.data.report?.status === "معتمد" || !canReport
+                                (isReportFiled(r.data.report) || !canReport
                                   ? "btn-ghost"
                                   : "btn-primary")
                               }
@@ -2881,7 +2953,6 @@ function DailyTasksEditor({
   value: DailyTaskTemplate[];
   onChange: (v: DailyTaskTemplate[]) => void;
 }) {
-  const types = TASK_TYPES.filter(t => t !== "زيارة مسجد");
   const update = (i: number, patch: Partial<DailyTaskTemplate>) =>
     onChange(value.map((t, j) => (j === i ? { ...t, ...patch } : t)));
   return (
@@ -2890,7 +2961,8 @@ function DailyTasksEditor({
         <div>
           <strong>المهام اليومية المتكررة</strong>
           <p className="muted small">
-            تُنشأ تلقائيًا كل يوم عمل وتُسند لهذا الموظف، وتظهر في مهامه اليومية.
+            تُنشأ تلقائيًا كل يوم عمل وتُسند لهذا الموظف. لا تضف الزيارة هنا؛ مهمة «زيارة
+            ميدانية وتعبئة المحضر» تأتي من جدول الزيارات.
           </p>
         </div>
         <button
@@ -2925,7 +2997,7 @@ function DailyTasksEditor({
             </Field>
             <Field label="نوع المهمة">
               <select value={t.type} onChange={e => update(i, { type: e.target.value })}>
-                {types.map(x => (
+                {[...new Set([...DAILY_TASK_TYPES, t.type])].map(x => (
                   <option key={x}>{x}</option>
                 ))}
               </select>
