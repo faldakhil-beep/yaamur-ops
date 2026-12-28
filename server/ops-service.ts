@@ -13,11 +13,15 @@ import {
   type User,
 } from "../drizzle/schema";
 import {
+  DEVELOPMENT_STATUSES,
+  MAINTENANCE_CANCELLED_STATUSES,
+  MAINTENANCE_CLOSED_STATUSES,
+  MAINTENANCE_DONE_STATUSES,
+  MAINTENANCE_LATE,
   MAINTENANCE_STAGES,
   hasMaintenanceStatusPermission,
   maintenanceStatusOptions,
   MAINTENANCE_STATUSES,
-  MAINTENANCE_REJECTED,
   TASK_TYPES,
   DAILY_TASK_TYPES,
   VISIT_TASK_DESCRIPTION,
@@ -45,6 +49,15 @@ import {
   type VisitReport,
 } from "../shared/visit-report";
 import { checkContract, type InstitutionContract } from "../shared/contract";
+import {
+  PLAN_ACTIVE,
+  PLAN_PAUSED,
+  addDays,
+  checkPlan,
+  planDueDates,
+  planPeriodLabel,
+  planRequestKey,
+} from "../shared/plans";
 import {
   FINANCE_KINDS,
   hasFinancePermission,
@@ -269,7 +282,11 @@ const employeeDataKeys: Partial<Record<EntityKind, string[]>> = {
     "nextAction",
     "completedBy",
     "completionNote",
+    "planId",
+    "planDue",
   ],
+  // The institution that raised it sees the request, its photos and the admin's answers.
+  development: ["description", "requester", "history"],
 };
 /** Allowlist rather than cost-key denylist: never return arbitrary financial payloads. */
 export function employeeProjection(record: OpsRecord): OpsRecord {
@@ -348,14 +365,18 @@ export function scopeRecords(
   // Writes are refused for this scope by assertWritable on every mutation.
   if (scope === "executive") return records;
   // Donor performance accounts read nothing operational from the snapshot: only their own
-  // profile and institution. Their figures come from donorDashboard (computed, read-only),
+  // profile, institution and the development requests of that institution. Their figures come from donorDashboard (computed, read-only),
   // and with no records in scope every write path refuses them.
   if (scope === "donor")
     return records
       .filter(
         r =>
           (r.kind === "employee" && r.id === user.employeeId) ||
-          (r.kind === "institution" && r.id === employeeProfile!.institutionId)
+          (r.kind === "institution" && r.id === employeeProfile!.institutionId) ||
+          (r.kind === "development" &&
+            !r.archivedAt &&
+            !!employeeProfile!.institutionId &&
+            r.institutionId === employeeProfile!.institutionId)
       )
       .map(employeeProjection);
   // Contractors: only the maintenance requests the admin assigned to them (assignContractor),
@@ -510,6 +531,8 @@ async function accessibleRows(
             "mosque",
             "institution",
             "employee",
+            // Kept only for the institution's own account by scopeRecords.
+            "development",
             // Kept only for finance-permission profiles by scopeRecords.
             ...FINANCE_KINDS,
           ])
@@ -901,6 +924,18 @@ function currentEmployeeTask(user: OpsActor, r: OpsRecord) {
   )
     fail("يمكن تحديث مهمتك المسندة لليوم فقط", "FORBIDDEN");
 }
+/**
+ * Adds a stage to a request's history. Requests imported from أجر hold their original log there as
+ * one text object: it moves to data.sourceHistory, which the response-time figures also read.
+ */
+export function withHistory(data: Record<string, any>, entry: unknown): Record<string, any> {
+  const imported = data.history && !Array.isArray(data.history) ? data.history : null;
+  return {
+    ...data,
+    ...(imported && !data.sourceHistory ? { sourceHistory: imported } : {}),
+    history: [...(Array.isArray(data.history) ? data.history : []), entry],
+  };
+}
 function historyEntry(user: OpsActor, status: string, note: string) {
   return {
     status,
@@ -919,21 +954,15 @@ export function validateMaintenanceTransition(
   proofCount: number,
   granted = false
 ) {
-  // Six-stage flow (owner decision 2026-12-13): the admin may move a request to any stage
-  // (or reject it) with a documented note. Owner decision 2026-12-15: staff (field monitor
-  // included) no longer report work as done; every status change is the admin's.
-  // Owner decision 2026-12-27: except accounts granted data.maintenanceStatus, which may set
-  // any stage but the final review and the rejection.
+  // The admin may move a request to any stage with a documented note. Owner decision
+  // 2026-12-27: accounts granted data.maintenanceStatus may too, except cancelling.
   if (!MAINTENANCE_STATUSES.includes(before)) fail("مرحلة صيانة غير صحيحة");
   if (before === after) return;
-  if (!MAINTENANCE_STAGES.includes(after) && after !== MAINTENANCE_REJECTED)
-    fail("مرحلة صيانة غير صحيحة");
+  if (!MAINTENANCE_STAGES.includes(after)) fail("مرحلة صيانة غير صحيحة");
   if (!admin && !granted)
     fail("تغيير حالة الطلب لمسؤول التشغيل فقط أو لمن منحه الصلاحية", "FORBIDDEN");
   if (!admin && !maintenanceStatusOptions(before, false).includes(after))
-    fail("المراجعة النهائية ورفض الطلب لمسؤول التشغيل فقط", "FORBIDDEN");
-  if (after === "تمت المراجعة" && before !== "مكتمل")
-    fail("لا تجوز المراجعة قبل الاكتمال");
+    fail("إلغاء الطلب وإعادة فتح الملغي لمسؤول التشغيل فقط", "FORBIDDEN");
   if (emergency && !reason?.trim())
     fail("المسار الطارئ يتطلب سبب اعتماد محفوظ");
   if (after === "مكتمل" && proofCount < 1)
@@ -969,10 +998,10 @@ async function applyMaintenanceStage(
   );
   if (before.status !== after.status) {
     if (!note.trim()) fail("ملاحظة المرحلة مطلوبة");
-    after.data.history = [
-      ...(Array.isArray(before.data.history) ? before.data.history : []),
-      historyEntry(user, after.status, note),
-    ];
+    after.data = withHistory(
+      { ...after.data, history: before.data.history },
+      historyEntry(user, after.status, note)
+    );
     if (after.data.emergencyApproved === true)
       after.data.parallelFlags = {
         inspection: false,
@@ -983,7 +1012,7 @@ async function applyMaintenanceStage(
     if (after.status === "مكتمل") {
       after.completedAt = new Date().toISOString();
       after.data.completedBy = user.id;
-    }
+    } else after.completedAt = null; // reopened, late or cancelled: not finished work
   }
 }
 /**
@@ -1092,6 +1121,135 @@ export async function ensureDailyTasks(day = todayRiyadh()): Promise<number> {
   }
   return created;
 }
+/** The first active admin, as whom scheduled work is recorded and audited. */
+async function scheduleActor(db: Executor): Promise<User | null> {
+  const [adminRow] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.role, "admin"))
+    .orderBy(asc(users.id))
+    .limit(1);
+  if (!adminRow) return null;
+  const actor = await authenticatedActor({ id: adminRow.id } as OpsActor, db);
+  return actor.role === "admin" && actor.active === true ? actor : null;
+}
+/** How far back a missed due date is still raised (server down, plan resumed). */
+const PLAN_CATCH_UP_DAYS = 31;
+/**
+ * Raises the maintenance requests of the active preventive plans (owner request 2026-12-28): one
+ * per mosque and due date, `leadDays` ahead. The unique key makes it idempotent, and a request
+ * the admin cancelled or archived is never raised again.
+ */
+export async function ensurePlanRequests(day = todayRiyadh()): Promise<number> {
+  validateDate(day, "اليوم", true);
+  const db = await opsDb();
+  const plans = (await db.select().from(opsRecords).where(eq(opsRecords.kind, "plan")))
+    .map(serializeRecord)
+    .filter(p => !p.archivedAt && p.status === PLAN_ACTIVE && !checkPlan(p.data));
+  if (!plans.length) return 0;
+  const mosques = new Map(
+    (await db.select().from(opsRecords).where(eq(opsRecords.kind, "mosque")))
+      .filter(m => !m.archivedAt)
+      .map(m => [m.id, m])
+  );
+  const planned = plans.flatMap(plan =>
+    planDueDates(
+      plan.data,
+      addDays(day, -PLAN_CATCH_UP_DAYS),
+      addDays(day, plan.data.leadDays)
+    ).flatMap(due =>
+      listOfStrings(plan.data.mosqueIds)
+        .filter(id => mosques.has(id))
+        .map(mosqueId => ({ plan, due, mosqueId, key: planRequestKey(plan.id, mosqueId, due) }))
+    )
+  );
+  if (!planned.length) return 0;
+  const existing = new Set(
+    (
+      await db
+        .select({ uniqueKey: opsRecords.uniqueKey })
+        .from(opsRecords)
+        .where(inArray(opsRecords.uniqueKey, planned.map(p => p.key)))
+    ).map(r => r.uniqueKey)
+  );
+  const missing = planned.filter(p => !existing.has(p.key));
+  const actor = missing.length ? await scheduleActor(db) : null;
+  if (!actor) return 0;
+  let created = 0;
+  for (const { plan, due, mosqueId, key } of missing) {
+    const note = `طلب دوري من خطة «${plan.name}» (${plan.data.frequency})، موعده ${due}`;
+    try {
+      await db.transaction(async tx => {
+        const request = newRecord(actor, {
+          kind: "maintenance",
+          name: `${plan.name} — ${planPeriodLabel(plan.data.frequency, due)}`,
+          status: "جديد",
+          priority: "عادية",
+          institutionId: mosques.get(mosqueId)!.institutionId,
+          mosqueId,
+          date: day,
+          dueDate: due,
+          data: {
+            type: plan.data.category,
+            subType: plan.data.subType,
+            description: plan.data.description,
+            requester: "خطة الصيانة الدورية",
+            planId: plan.id,
+            planDue: due,
+            history: [historyEntry(actor, "جديد", note)],
+          },
+        });
+        validateRecord(request);
+        await persist(tx, request, false, key);
+        await auditIn(tx, actor, request.id, "plan:generate", note, null, request);
+      });
+      created++;
+    } catch (error) {
+      if (!isDuplicateEntry(error)) throw error;
+    }
+  }
+  return created;
+}
+/**
+ * Moves open requests past their due date to «متأخر» (owner request 2026-12-28). Once per due
+ * date, so a request the admin moves on is not pulled back.
+ */
+export async function markLateRequests(day = todayRiyadh()): Promise<number> {
+  validateDate(day, "اليوم", true);
+  const db = await opsDb();
+  const overdue = (r: OpsRecord) =>
+    r.kind === "maintenance" &&
+    !r.archivedAt &&
+    !!r.dueDate &&
+    r.dueDate < day &&
+    r.status !== MAINTENANCE_LATE &&
+    !MAINTENANCE_CLOSED_STATUSES.includes(r.status) &&
+    r.data.lateMarkedFor !== r.dueDate;
+  const rows = (await db.select().from(opsRecords).where(eq(opsRecords.kind, "maintenance")))
+    .map(serializeRecord)
+    .filter(overdue);
+  const actor = rows.length ? await scheduleActor(db) : null;
+  if (!actor) return 0;
+  let marked = 0;
+  for (const { id } of rows)
+    await db.transaction(async tx => {
+      const before = serializeRecord(await lockedRow(tx, id));
+      if (!overdue(before)) return;
+      const note = `تجاوز الطلب تاريخ الاستحقاق ${before.dueDate}`;
+      const after: OpsRecord = {
+        ...before,
+        status: MAINTENANCE_LATE,
+        data: withHistory(
+          { ...before.data, lateMarkedFor: before.dueDate },
+          historyEntry(actor, MAINTENANCE_LATE, note)
+        ),
+      };
+      await persist(tx, after, true);
+      await auditIn(tx, actor, id, "maintenance:late", note, before, after);
+      marked++;
+    });
+  return marked;
+}
 /** "donor": read-only performance account of a donor institution (owner request 2026-12-07). */
 export const EMPLOYEE_SCOPES = [
   "mosque",
@@ -1190,6 +1348,13 @@ function validateRecord(r: OpsRecord) {
   if (r.kind === "visit") validateDate(r.date, "تاريخ الزيارة", true);
   if (r.kind === "maintenance" && !MAINTENANCE_STATUSES.includes(r.status))
     fail("مرحلة الصيانة غير صحيحة");
+  if (r.kind === "development" && !DEVELOPMENT_STATUSES.includes(r.status))
+    fail("حالة الطلب التطويري غير صحيحة");
+  if (r.kind === "plan") {
+    const problem = checkPlan(r.data);
+    if (problem) fail(problem);
+    if (![PLAN_ACTIVE, PLAN_PAUSED].includes(r.status)) fail("حالة الخطة غير صحيحة");
+  }
   if (
     r.kind === "task" &&
     r.data.taskType &&
@@ -1590,6 +1755,33 @@ export async function saveOpsRecord(
           ),
         ];
     }
+    if (after.kind === "development") {
+      if (!before) fail("الطلبات التطويرية تُرفع من حساب المؤسسة", "FORBIDDEN");
+      if (before.status !== after.status) {
+        const note = String(dataPatch.notes ?? "").trim();
+        if (!note) fail("اكتب ردًا يوضح للمؤسسة سبب تغيير الحالة");
+        after.data.history = [
+          ...(Array.isArray(before.data.history) ? before.data.history : []),
+          historyEntry(actual, after.status, note),
+        ];
+        after.completedAt = after.status === "مكتمل" ? new Date().toISOString() : null;
+      }
+    }
+    if (after.kind === "institution")
+      for (const key of ["logoFileId", "coverFileId"]) {
+        if (!dataPatch[key]) continue;
+        const [image] = await tx
+          .select()
+          .from(opsFiles)
+          .where(eq(opsFiles.id, String(dataPatch[key])))
+          .limit(1);
+        if (
+          !image ||
+          image.recordId !== after.id ||
+          !["image/png", "image/jpeg"].includes(image.mimeType)
+        )
+          fail("شعار المؤسسة وغلاف تقريرها صورة PNG أو JPG مرفوعة على سجلها");
+      }
     if (after.kind === "balance")
       return saveBalanceIn(tx, actual, before, after);
     if (after.kind === "product")
@@ -1937,24 +2129,33 @@ async function myMosqueStockIn(db: Executor, actual: OpsActor): Promise<MyStock>
       .from(opsRecords)
       .where(inArray(opsRecords.kind, ["product", "balance", "movement"]))
   ).map(serializeRecord);
-  const products = rows.filter(r => r.kind === "product" && !r.archivedAt);
   const productName = new Map(
     rows.filter(r => r.kind === "product").map(r => [r.id, r.name])
   );
-  const balances = rows.filter(
-    r => r.kind === "balance" && !r.archivedAt && r.mosqueId === mosque.id
+  const products = new Map(
+    rows.filter(r => r.kind === "product" && !r.archivedAt).map(r => [r.id, r])
+  );
+  // Owner request 2026-12-28: only what this mosque actually has in stock, never the catalogue.
+  const available = rows.filter(
+    r =>
+      r.kind === "balance" &&
+      !r.archivedAt &&
+      r.mosqueId === mosque.id &&
+      products.has(r.data.productId) &&
+      Number(r.data.quantity) > 0
   );
   return {
     mosque: { id: mosque.id, name: mosque.name },
-    items: products
-      .map(p => ({
-        productId: p.id,
-        name: p.name,
-        unit: String(p.data.unit ?? ""),
-        quantity: Number(
-          balances.find(b => b.data.productId === p.id)?.data.quantity ?? 0
-        ),
-      }))
+    items: available
+      .map(b => {
+        const product = products.get(b.data.productId)!;
+        return {
+          productId: product.id,
+          name: product.name,
+          unit: String(product.data.unit ?? ""),
+          quantity: Number(b.data.quantity),
+        };
+      })
       .sort((a, b) => a.name.localeCompare(b.name, "ar")),
     // Only withdrawals at this mosque; no supplier, rate or amount fields leave the server.
     recent: rows
@@ -1983,6 +2184,55 @@ async function myMosqueStockIn(db: Executor, actual: OpsActor): Promise<MyStock>
  * Only computed figures and request titles/status leave the server (no costs, notes,
  * descriptions, suppliers or files). The institution comes from the stored profile.
  */
+/** The active institution account's profile; FORBIDDEN for everyone else. */
+export async function institutionProfileOf(
+  db: Executor,
+  actual: OpsActor
+): Promise<OpsRecord & { institutionId: string }> {
+  const profile = actual.role === "admin" ? null : await activeProfileOf(db, actual);
+  if (!profile || employeeScopeOf(profile) !== "donor" || !profile.institutionId)
+    fail("هذا الإجراء لحسابات المؤسسات فقط", "FORBIDDEN");
+  return profile as OpsRecord & { institutionId: string };
+}
+/** An institution's account submits a development request (its photos are uploaded after). */
+export async function submitDevelopment(
+  user: OpsActor,
+  input: { title: string; description: string; mosqueId?: string | null }
+): Promise<OpsRecord> {
+  const title = input.title.trim();
+  const description = input.description.trim();
+  if (!title || title.length > 200) fail("اكتب عنوان الطلب (حتى 200 حرف)");
+  if (!description || description.length > 5000) fail("اكتب تفاصيل الطلب (حتى 5000 حرف)");
+  const db = await opsDb();
+  return db.transaction(async tx => {
+    const actual = await authenticatedActor(user, tx, true);
+    requireAdmission(actual);
+    const profile = await institutionProfileOf(tx, actual);
+    await entity(tx, profile.institutionId, "institution");
+    if (input.mosqueId) {
+      const mosque = await entity(tx, input.mosqueId, "mosque");
+      if (mosque.institutionId !== profile.institutionId)
+        fail("المسجد لا يتبع مؤسستك", "FORBIDDEN");
+    }
+    const request = newRecord(actual, {
+      kind: "development",
+      name: title,
+      status: "جديد",
+      institutionId: profile.institutionId,
+      mosqueId: input.mosqueId ?? null,
+      date: todayRiyadh(),
+      data: {
+        description,
+        requester: profile.name,
+        history: [historyEntry(actual, "جديد", "رفع الطلب التطويري")],
+      },
+    });
+    validateRecord(request);
+    await persist(tx, request, false);
+    await auditIn(tx, actual, request.id, "create", null, null, request);
+    return employeeProjection(request);
+  });
+}
 async function donorDashboardFor(db: Executor, actual: OpsActor): Promise<DonorDashboard> {
   if (actual.role === "admin" || !actual.employeeId)
     fail("هذه الصفحة لحسابات متابعة الأداء فقط", "FORBIDDEN");
@@ -2031,13 +2281,17 @@ async function donorDashboardFor(db: Executor, actual: OpsActor): Promise<DonorD
     date: r.date,
     completedAt: r.completedAt,
   });
-  const done = ["مكتمل", "تمت المراجعة"];
+  const done = MAINTENANCE_DONE_STATUSES;
   const mosques = records
     .filter(r => r.kind === "mosque" && !r.archivedAt && r.institutionId === institution.id)
     .sort((a, b) => a.name.localeCompare(b.name, "ar"))
     .map(m => {
       const requests = records.filter(
-        r => r.kind === "maintenance" && !r.archivedAt && r.mosqueId === m.id
+        r =>
+          r.kind === "maintenance" &&
+          !r.archivedAt &&
+          r.mosqueId === m.id &&
+          !MAINTENANCE_CANCELLED_STATUSES.includes(r.status)
       );
       return {
         id: m.id,
@@ -2119,7 +2373,6 @@ async function activeScopeOf(db: Executor, actual: OpsActor): Promise<string | n
   const profile = await activeProfileOf(db, actual);
   return profile ? employeeScopeOf(profile) : null;
 }
-const CONTRACTOR_CLOSED = ["مكتمل", "تمت المراجعة", "مرفوض"];
 /**
  * Admin assigns (or unassigns) a contractor to a maintenance request. Works for every
  * open request, including imported ones whose legacy status predates the stage flow;
@@ -2158,14 +2411,10 @@ export async function assignContractor(
     const note = input.contractorId
       ? `إسناد الطلب للمقاول: ${name}`
       : "إلغاء إسناد المقاول";
-    const data: Record<string, any> = {
-      ...before.data,
-      contractor: name,
-      history: [
-        ...(Array.isArray(before.data.history) ? before.data.history : []),
-        historyEntry(actual, before.status, note),
-      ],
-    };
+    const data = withHistory(
+      { ...before.data, contractor: name },
+      historyEntry(actual, before.status, note)
+    );
     if (input.contractorId) {
       data.contractorId = input.contractorId;
       // Every (re)assignment starts a fresh engagement awaiting the contractor's decision.
@@ -2281,7 +2530,7 @@ async function assignedOpenRequest(
     before.data.contractorId !== profile.id
   )
     fail("الطلب غير مسند إليك", "NOT_FOUND");
-  if (CONTRACTOR_CLOSED.includes(before.status))
+  if (MAINTENANCE_CLOSED_STATUSES.includes(before.status))
     fail("الطلب مغلق ولا يقبل تحديثات", "CONFLICT");
   return { profile, before, work: contractorWorkOf(before) };
 }
@@ -2316,13 +2565,9 @@ export async function contractorRespond(
       []
     );
     const data: Record<string, any> = {
-      ...before.data,
+      ...withHistory(before.data, entry),
       updates: [
         ...(Array.isArray(before.data.updates) ? before.data.updates : []),
-        entry,
-      ],
-      history: [
-        ...(Array.isArray(before.data.history) ? before.data.history : []),
         entry,
       ],
       contractorActivity: contractorActivity(profile, accept ? "accept" : "reject", now),
@@ -2427,10 +2672,13 @@ export async function contractorUpdate(
       data.completionImages = merge("completionImages");
       data.completedBy = actual.id;
       data.completionNote = note;
-      data.history = [
-        ...(Array.isArray(before.data.history) ? before.data.history : []),
-        entry,
-      ];
+      Object.assign(data, withHistory(before.data, entry), {
+        updates: data.updates,
+        contractorActivity: data.contractorActivity,
+        completionImages: data.completionImages,
+        completedBy: data.completedBy,
+        completionNote: data.completionNote,
+      });
     } else {
       if (ids.length) data.contractorImages = merge("contractorImages");
       data.contractorWork = {
@@ -3500,6 +3748,13 @@ export function assertAttachmentWriteAccess(
   )
     return;
   if (record.kind === "maintenance") return; // caller must first resolve through findAccessibleRecord
+  // The institution's own request, while it is still new.
+  if (
+    record.kind === "development" &&
+    record.createdBy === user.id &&
+    record.status === "جديد"
+  )
+    return;
   // Invoice files: resolvable through findAccessibleRecord only for finance-permission profiles.
   if (record.kind === "expense") return;
   fail("لا يسمح برفع مرفقات لهذا النوع", "FORBIDDEN");

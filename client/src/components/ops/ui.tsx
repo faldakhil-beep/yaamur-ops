@@ -18,7 +18,12 @@ import { useOps } from "@/contexts/OpsContext";
 import { useLang } from "@/lib/i18n";
 import { TranslatedNote } from "./Translated";
 import { SecureImage } from "./Photos";
-import type { OpsRecord, OpsFile, AuditEntry } from "@shared/ops";
+import {
+  maintenanceStatusLabel,
+  type OpsRecord,
+  type OpsFile,
+  type AuditEntry,
+} from "@shared/ops";
 import { toast } from "sonner";
 export function formatDate(value?: string | null) {
   if (!value) return "—";
@@ -125,8 +130,13 @@ const STAGE_TONE: Record<string, string> = {
   مكتمل: "st-done",
   "تمت المراجعة": "st-reviewed",
   مرفوض: "st-rejected",
+  متأخر: "st-late",
+  ملغي: "st-cancelled",
+  "قيد الدراسة": "st-inspect",
+  "معتذر عنه": "st-cancelled",
 };
-export function StatusBadge({ status }: { status: string }) {
+/** `plain`: a record that is not a request, whose «جديد» is not «طلب جديد». */
+export function StatusBadge({ status, plain = false }: { status: string; plain?: boolean }) {
   const { t } = useLang(); // Arabic everywhere except the field pages' chosen language
   const tone = STAGE_TONE[status] ?? (["مكتمل", "تمت المراجعة", "منفذة", "معتمد", "نشط", "مدونة", "مسجل"].includes(
     status
@@ -149,7 +159,7 @@ export function StatusBadge({ status }: { status: string }) {
   return (
     <span className={"status-badge " + tone}>
       <i />
-      {t(status)}
+      {t(plain ? status : maintenanceStatusLabel(status))}
     </span>
   );
 }
@@ -498,6 +508,8 @@ const AUDIT_ACTION_LABEL: Record<string, string> = {
   "local-password-reset": "إعادة تعيين كلمة المرور",
   "finance:record": "تدوين الفاتورة",
   "finance:void": "إلغاء القيد المالي",
+  "plan:generate": "طلب من خطة الصيانة الدورية",
+  "maintenance:late": "تجاوز تاريخ الاستحقاق",
   "finance:actual-cost": "تحديث التكلفة الفعلية من الفواتير",
 };
 export function auditActionLabel(action: string) {

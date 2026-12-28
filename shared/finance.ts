@@ -42,15 +42,11 @@ export function hasFinancePermission(
   );
 }
 
-export const EXPENSE_CATEGORIES = [
-  "صيانة وإصلاحات",
-  "توريد مواد ومستلزمات",
-  "نظافة",
-  "أجور وعمالة",
-  "كهرباء ومياه",
-  "نقل ومواصلات",
-  "أخرى",
-] as const;
+/** The spending tracks («المسارات») of the owner's approved reports. */
+export const EXPENSE_TRACKS = ["الصيانة", "السقيا", "العناية", "الهوية"] as const;
+/** Salaries and running costs: reported apart from the mosques' tracks. */
+export const EXPENSE_OPERATING = "رواتب ومصروفات تشغيلية";
+export const EXPENSE_CATEGORIES = [...EXPENSE_TRACKS, EXPENSE_OPERATING] as const;
 
 export const EXPENSE_PENDING = "بانتظار الفاتورة";
 export const EXPENSE_RECORDED = "مدونة";
@@ -77,6 +73,21 @@ export function checkAmount(value: unknown, allowNegative = false): string | nul
   if (h < 0 && !allowNegative) return "المبلغ يجب أن يكون موجبًا";
   if (Math.abs(h) > MAX_AMOUNT * 100) return "المبلغ يتجاوز الحد المسموح";
   return null;
+}
+
+/** Splits an amount evenly over mosques to the halala; the first ones carry the remainder. */
+export function equalShares(halalas: number, mosqueIds: string[]) {
+  const base = Math.floor(halalas / mosqueIds.length);
+  const extra = halalas - base * mosqueIds.length;
+  return mosqueIds.map((mosqueId, i) => ({ mosqueId, halalas: base + (i < extra ? 1 : 0) }));
+}
+/** What each mosque bears of an expense: one mosque, several (data.mosqueIds), or none. */
+export function expenseShares(r: OpsRecord): { mosqueId: string | null; halalas: number }[] {
+  const halalas = toHalalas(r.data?.amount) ?? 0;
+  const ids: string[] = Array.isArray(r.data?.mosqueIds) ? r.data.mosqueIds : [];
+  return !r.mosqueId && ids.length > 1
+    ? equalShares(halalas, ids)
+    : [{ mosqueId: r.mosqueId, halalas }];
 }
 
 export interface WalletSummary {
@@ -112,9 +123,10 @@ export function walletSummary(records: OpsRecord[], institutionId: string): Wall
       if (r.status === EXPENSE_RECORDED) {
         spent += h;
         recordedCount++;
-        const c = String(r.data?.category || "أخرى");
+        const c = String(r.data?.category || EXPENSE_OPERATING);
         cat.set(c, (cat.get(c) ?? 0) + h);
-        mosque.set(r.mosqueId, (mosque.get(r.mosqueId) ?? 0) + h);
+        for (const s of expenseShares(r))
+          mosque.set(s.mosqueId, (mosque.get(s.mosqueId) ?? 0) + s.halalas);
         const m = (r.date || "").slice(0, 7);
         if (m) month.set(m, (month.get(m) ?? 0) + h);
       } else {

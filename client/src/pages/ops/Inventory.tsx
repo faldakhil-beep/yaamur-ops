@@ -1059,203 +1059,209 @@ export function InventoryPage() {
                 }
               />
             ) : (
-              <div className="page-grid">
-                {filteredBalances.map(r => {
-                  const p = productOf(r);
-                  const maximum = maxOf(r);
-                  const quantity = finite(r.data.quantity);
-                  const ratio = maximum > 0 ? (quantity / maximum) * 100 : null;
-                  const usage = consumption(r);
-                  const lastSupply = lastMovement(r, "supply");
-                  const lastIssue = lastMovement(r, "issue");
-                  const u = r.data.unit || unitOf(p);
-                  return (
-                    <Panel
-                      key={r.id}
-                      title={p?.name || r.name}
-                      subtitle={`${nameOf(r.mosqueId)} · ${nameOf(institutionOf(r))}`}
-                      action={
-                        <StatusBadge
-                          status={
-                            isLow(r)
+              <DataTable
+                rows={filteredBalances}
+                pageSize={25}
+                onRow={openDetails}
+                columns={[
+                  {
+                    key: "product",
+                    label: "المنتج",
+                    render: r => <b>{productOf(r)?.name || r.name}</b>,
+                  },
+                  {
+                    key: "mosque",
+                    label: "المسجد",
+                    render: r => (
+                      <div>
+                        {nameOf(r.mosqueId)}
+                        <div className="small muted">{nameOf(institutionOf(r))}</div>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: "quantity",
+                    label: "الرصيد",
+                    render: r => (
+                      <Quantity value={r.data.quantity} unit={r.data.unit || unitOf(productOf(r))} />
+                    ),
+                  },
+                  {
+                    key: "limits",
+                    label: "الحدود",
+                    render: r => (
+                      <div className="small">
+                        <div>الأعلى: {maxOf(r) > 0 ? num(maxOf(r)) : "—"}</div>
+                        <div>التنبيه: {alertOf(r) > 0 ? num(alertOf(r)) : "—"}</div>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: "usage",
+                    label: "الصرف في الفترة",
+                    render: r => {
+                      const usage = consumption(r);
+                      return (
+                        <div>
+                          {num(usage.total)}
+                          {usage.total > 0 && usage.daily !== null && (
+                            <div className="small muted">
+                              {num(Number(usage.daily.toFixed(2)))} / يوم
+                            </div>
+                          )}
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    key: "last",
+                    label: "آخر توريد / صرف",
+                    render: r => {
+                      const s = lastMovement(r, "supply");
+                      const i = lastMovement(r, "issue");
+                      return (
+                        <div className="small">
+                          <div>توريد: {s ? formatDate(s.date || s.createdAt) : "—"}</div>
+                          <div>صرف: {i ? formatDate(i.date || i.createdAt) : "—"}</div>
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    key: "status",
+                    label: "الحالة",
+                    render: r => (
+                      <StatusBadge
+                        status={
+                          finite(r.data.quantity) <= 0
+                            ? "نفد"
+                            : isLow(r)
                               ? "منخفض"
-                              : maximum > 0 && quantity > maximum
+                              : maxOf(r) > 0 && finite(r.data.quantity) > maxOf(r)
                                 ? "فوق الحد الأعلى"
                                 : "متوفر"
-                          }
-                        />
-                      }
-                    >
-                      <div className="detail-grid">
-                        <DetailField label="الرصيد الحالي">
-                          <Quantity value={quantity} unit={u} />
-                        </DetailField>
-                        <DetailField label="الحد الأعلى">
-                          <Quantity value={maximum} unit={u} />
-                        </DetailField>
-                        <DetailField label="حد التنبيه">
-                          <Quantity value={alertOf(r)} unit={u} />
-                        </DetailField>
-                        <DetailField label="نسبة الرصيد">
-                          {ratio === null
-                            ? "الحد الأعلى غير مضبوط"
-                            : `${num(Number(ratio.toFixed(1)))}%`}
-                        </DetailField>
-                      </div>
-                      <div
-                        className="progress-track"
-                        role="progressbar"
-                        aria-label={`نسبة مخزون ${p?.name || r.name} في ${nameOf(r.mosqueId)}`}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={Math.min(100, Math.max(0, ratio || 0))}
-                        aria-valuetext={
-                          ratio === null
-                            ? "لم يُضبط الحد الأعلى"
-                            : `${num(Number(ratio.toFixed(1)))}% من الحد الأعلى`
                         }
-                      >
-                        <div
-                          className="progress-fill"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, ratio || 0))}%`,
-                          }}
-                        />
-                      </div>
-                      <div className="detail-grid">
-                        <DetailField label="الصرف في الفترة">
-                          <Quantity value={usage.total} unit={u} />
-                        </DetailField>
-                        <DetailField label="معدل الاستهلاك اليومي">
-                          {usage.daily === null
-                            ? "حدد بداية ونهاية الفترة"
-                            : `${num(Number(usage.daily.toFixed(2)))} ${u} / يوم`}
-                        </DetailField>
-                        <DetailField label="آخر توريد">
-                          {lastSupply
-                            ? formatDate(
-                                lastSupply.date || lastSupply.createdAt
-                              )
-                            : "لا يوجد توريد مسجل"}
-                        </DetailField>
-                        <DetailField label="آخر صرف">
-                          {lastIssue
-                            ? formatDate(lastIssue.date || lastIssue.createdAt)
-                            : "لا يوجد صرف مسجل"}
-                        </DetailField>
-                      </div>
-                      {isLow(r) && (
-                        <InfoNotice tone="red">
-                          الرصيد عند حد التنبيه أو دونه. راجع الاحتياج الفعلي
-                          قبل تسجيل توريد جديد.
-                        </InfoNotice>
-                      )}
-                      {maximum > 0 && quantity > maximum && (
-                        <InfoNotice>
-                          الرصيد يتجاوز الحد الأعلى المحدد؛ راجع الحدود أو
-                          التوريدات الأخيرة.
-                        </InfoNotice>
-                      )}
-                      <div className="form-actions">
-                        <button
-                          className="btn btn-ghost"
-                          onClick={() => openDetails(r)}
-                        >
-                          <History size={16} /> التفاصيل والتدقيق
-                        </button>
-                        <button
-                          className="btn btn-secondary"
-                          disabled={locked}
-                          onClick={() => openLimits(r)}
-                        >
-                          <Settings2 size={16} /> ضبط الحدود
-                        </button>
-                        <button
-                          className="btn btn-secondary"
-                          disabled={locked || !p || !!p.archivedAt}
-                          onClick={() => openMove("adjust", r)}
-                        >
-                          تعديل الرصيد
-                        </button>
-                        <button
-                          className="btn btn-primary"
-                          disabled={
-                            locked || quantity <= 0 || !p || !!p.archivedAt
-                          }
-                          onClick={() => openMove("issue", r)}
-                        >
-                          <ArrowUpFromLine size={16} /> صرف
-                        </button>
-                      </div>
-                    </Panel>
-                  );
-                })}
-              </div>
+                      />
+                    ),
+                  },
+                  {
+                    key: "actions",
+                    label: "إجراء",
+                    render: r => {
+                      const p = productOf(r);
+                      const off = locked || !p || !!p.archivedAt;
+                      return (
+                        <div className="table-actions" onClick={e => e.stopPropagation()}>
+                          <button
+                            className="btn btn-primary small"
+                            disabled={off || finite(r.data.quantity) <= 0}
+                            onClick={() => openMove("issue", r)}
+                          >
+                            صرف
+                          </button>
+                          <button
+                            className="btn btn-secondary small"
+                            disabled={off}
+                            onClick={() => openMove("adjust", r)}
+                          >
+                            تعديل
+                          </button>
+                          <button
+                            className="btn btn-ghost small"
+                            disabled={locked}
+                            onClick={() => openLimits(r)}
+                          >
+                            الحدود
+                          </button>
+                        </div>
+                      );
+                    },
+                  },
+                ]}
+              />
             )}
           </>
         )}
         {tab === "products" && (
           <>
             {filteredProducts.length ? (
-              <div className="page-grid">
-                {filteredProducts.map(p => (
-                  <Panel
-                    key={p.id}
-                    title={p.name}
-                    subtitle="تعريف المنتج ووحدة المخزون"
-                    action={<StatusBadge status={p.status || "نشط"} />}
-                  >
-                    <div className="detail-grid">
-                      <DetailField label="الوحدة المعتمدة">
-                        {unitOf(p)}
-                      </DetailField>
-                      <DetailField label="تحويل الكرتون">
-                        {finite(p.data.cartonFactor) > 0
-                          ? `${num(p.data.cartonFactor)} ${unitOf(p)}`
-                          : "غير مضبوط"}
-                      </DetailField>
-                      <DetailField label="الحد الأعلى الافتراضي">
-                        <Quantity value={p.data.maxStock} unit={unitOf(p)} />
-                      </DetailField>
-                      <DetailField label="حد التنبيه الافتراضي">
-                        <Quantity value={p.data.alertAt} unit={unitOf(p)} />
-                      </DetailField>
-                    </div>
-                    {p.data.notes && <p className="muted">{p.data.notes}</p>}
-                    <p className="muted small">
-                      {num(
-                        balances.filter(r => r.data.productId === p.id).length
-                      )}{" "}
-                      رصيد مسجد مرتبط · تعديل الإعداد لا يمحو الحركات السابقة.
-                    </p>
-                    <div className="form-actions">
-                      <button
-                        className="btn btn-ghost"
-                        onClick={() => openDetails(p)}
-                      >
-                        التفاصيل والتدقيق
-                      </button>
-                      <button
-                        className="btn btn-secondary"
-                        disabled={locked}
-                        onClick={() => openProduct(p)}
-                      >
-                        <Settings2 size={16} /> تعديل المنتج
-                      </button>
-                      <button
-                        className="btn btn-danger"
-                        disabled={locked}
-                        onClick={() => {
-                          setFormError("");
-                          setDialog({ type: "archive", id: p.id });
-                        }}
-                      >
-                        <Trash2 size={16} /> أرشفة
-                      </button>
-                    </div>
-                  </Panel>
-                ))}
-              </div>
+              <DataTable
+                rows={filteredProducts}
+                pageSize={25}
+                onRow={openDetails}
+                columns={[
+                  {
+                    key: "name",
+                    label: "المنتج",
+                    render: p => (
+                      <div>
+                        <b>{p.name}</b>
+                        {p.data.notes && <div className="small muted">{p.data.notes}</div>}
+                      </div>
+                    ),
+                  },
+                  { key: "unit", label: "الوحدة", render: p => unitOf(p) },
+                  {
+                    key: "carton",
+                    label: "الكرتون",
+                    render: p =>
+                      finite(p.data.cartonFactor) > 0
+                        ? `${num(p.data.cartonFactor)} ${unitOf(p)}`
+                        : "—",
+                  },
+                  {
+                    key: "max",
+                    label: "الحد الأعلى",
+                    render: p => (finite(p.data.maxStock) > 0 ? num(p.data.maxStock) : "—"),
+                  },
+                  {
+                    key: "alert",
+                    label: "حد التنبيه",
+                    render: p => (finite(p.data.alertAt) > 0 ? num(p.data.alertAt) : "—"),
+                  },
+                  {
+                    key: "total",
+                    label: "إجمالي الأرصدة",
+                    render: p => {
+                      const own = balances.filter(r => r.data.productId === p.id);
+                      return (
+                        <div>
+                          <Quantity
+                            value={own.reduce((s, r) => s + finite(r.data.quantity), 0)}
+                            unit={unitOf(p)}
+                          />
+                          <div className="small muted">في {num(own.length)} مسجد</div>
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    key: "actions",
+                    label: "إجراء",
+                    render: p => (
+                      <div className="table-actions" onClick={e => e.stopPropagation()}>
+                        <button
+                          className="btn btn-secondary small"
+                          disabled={locked}
+                          onClick={() => openProduct(p)}
+                        >
+                          تعديل
+                        </button>
+                        <button
+                          className="btn btn-ghost small"
+                          disabled={locked}
+                          onClick={() => {
+                            setFormError("");
+                            setDialog({ type: "archive", id: p.id });
+                          }}
+                        >
+                          أرشفة
+                        </button>
+                      </div>
+                    ),
+                  },
+                ]}
+              />
             ) : (
               <EmptyState
                 title={

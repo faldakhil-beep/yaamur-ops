@@ -151,6 +151,8 @@ const pageForKind: Record<EntityKind, string> = {
   asset: "/assets",
   expense: "/finance",
   funding: "/finance",
+  plan: "/plans",
+  development: "/development",
 };
 const dataLabels: Record<string, string> = {
   code: "رقم السجل",
@@ -763,7 +765,7 @@ export function ArchivePage() {
               label: "الحالة",
               render: r => (
                 <>
-                  <StatusBadge status={r.status} />
+                  <StatusBadge status={r.status} plain={r.kind !== "maintenance" && r.kind !== "development"} />
                   {isLate(r) && (
                     <div className="error-text small">متأخر عن الموعد</div>
                   )}

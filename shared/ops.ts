@@ -14,6 +14,8 @@ export const ENTITY_KINDS = [
   "asset",
   "expense",
   "funding",
+  "plan",
+  "development",
 ] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
 export type OpsData = Record<string, any>;
@@ -95,42 +97,69 @@ export const KIND_LABELS: Record<EntityKind, string> = {
   asset: "الأصول والضمانات",
   expense: "الفواتير والمصروفات",
   funding: "تغذية المحافظ",
+  plan: "خطط الصيانة الدورية",
+  development: "الطلبات التطويرية",
 };
 /**
- * The request lifecycle (owner decision 2026-12-13: six stages replacing the earlier nine,
- * then «بانتظار التمويل» added after inspection the same day).
+ * The request statuses (owner decision 2026-12-28, replacing the seven stages of 2026-12-13).
+ * «جديد» is shown as «طلب جديد» (maintenanceStatusLabel).
  */
+export const MAINTENANCE_LATE = "متأخر";
+/** Closes a request without doing it; admin only. */
+export const MAINTENANCE_CANCELLED = "ملغي";
 export const MAINTENANCE_STAGES = [
   "جديد",
-  "مقبول",
-  "قيد المعاينة",
-  "بانتظار التمويل",
   "قيد التنفيذ",
-  "مكتمل",
-  "تمت المراجعة",
-];
-/** Closes a request without doing it; the admin may set it from any open stage. */
-export const MAINTENANCE_REJECTED = "مرفوض";
-/**
- * Older statuses (the nine-stage flow and the imported أجر records). Requests may still carry
- * them and stay valid; the admin moves them to one of MAINTENANCE_STAGES, never into them.
- */
-export const LEGACY_MAINTENANCE_STATUSES = [
-  "بانتظار الاعتماد",
-  "معتمد",
   "قيد التسعير",
-  "بانتظار التوريد",
-  "قيد الانتظار",
+  "مكتمل",
+  MAINTENANCE_LATE,
+  MAINTENANCE_CANCELLED,
 ];
+/** The usual path: work starts (inspection), the cost is priced, then the work is carried out. */
+export const MAINTENANCE_PATH = ["جديد", "قيد التنفيذ", "قيد التسعير", "قيد التنفيذ", "مكتمل"];
+/**
+ * Older statuses and what each became on 2026-12-28. Records may still carry them and stay
+ * readable; a request is only ever moved to one of MAINTENANCE_STAGES.
+ */
+export const LEGACY_MAINTENANCE_STATUS_MAP: Record<string, string> = {
+  "قيد الانتظار": "جديد",
+  "بانتظار الاعتماد": "جديد",
+  مقبول: "قيد التنفيذ",
+  معتمد: "قيد التنفيذ",
+  "قيد المعاينة": "قيد التنفيذ",
+  "بانتظار التوريد": "قيد التنفيذ",
+  "بانتظار التمويل": "قيد التسعير",
+  "تمت المراجعة": "مكتمل",
+  مرفوض: MAINTENANCE_CANCELLED,
+};
 export const MAINTENANCE_STATUSES = [
   ...MAINTENANCE_STAGES,
-  MAINTENANCE_REJECTED,
-  ...LEGACY_MAINTENANCE_STATUSES,
+  ...Object.keys(LEGACY_MAINTENANCE_STATUS_MAP),
 ];
+export const MAINTENANCE_DONE_STATUSES = ["مكتمل", "تمت المراجعة"];
+export const MAINTENANCE_CANCELLED_STATUSES = [MAINTENANCE_CANCELLED, "مرفوض"];
+export const MAINTENANCE_CLOSED_STATUSES = [
+  ...MAINTENANCE_DONE_STATUSES,
+  ...MAINTENANCE_CANCELLED_STATUSES,
+];
+/** The current stage of a request, reading older statuses as what they became. */
+export const maintenanceStageOf = (status: string) =>
+  LEGACY_MAINTENANCE_STATUS_MAP[status] ?? status;
+export const maintenanceStatusLabel = (status: string) =>
+  status === "جديد" ? "طلب جديد" : status;
+/** The stage that usually follows; the work stage comes back once the cost has been priced. */
+export function nextMaintenanceStage(r: { status: string; data: Record<string, any> }) {
+  if (r.status === "جديد" || r.status === "قيد التسعير" || r.status === MAINTENANCE_LATE)
+    return "قيد التنفيذ";
+  if (r.status !== "قيد التنفيذ") return undefined;
+  const priced =
+    Array.isArray(r.data.history) && r.data.history.some((h: any) => h?.status === "قيد التسعير");
+  return priced ? "مكتمل" : "قيد التسعير";
+}
 /**
  * Owner decision 2026-12-27: employee accounts the admin grants it to (the field monitor) may
- * update a request's status. The final review and the rejection stay with the admin, and a
- * request the admin closed that way is no longer theirs to move.
+ * update a request's status. Cancelling stays with the admin, and a cancelled request is no
+ * longer theirs to move.
  */
 export const MAINTENANCE_STATUS_PERMISSION_LABEL = "صلاحية تحديث حالة طلبات الصيانة";
 export function hasMaintenanceStatusPermission(
@@ -145,17 +174,25 @@ export function hasMaintenanceStatusPermission(
     !["donor", "contractor", "executive"].includes(profile.data?.scope)
   );
 }
-const ADMIN_ONLY_STAGES = ["تمت المراجعة", MAINTENANCE_REJECTED];
 /** The statuses a request may be moved to, for the admin or for a granted employee. */
 export function maintenanceStatusOptions(status: string, admin: boolean): string[] {
-  if (!admin && ADMIN_ONLY_STAGES.includes(status)) return [];
-  return [...MAINTENANCE_STAGES, MAINTENANCE_REJECTED].filter(
-    s =>
-      s !== status &&
-      (s !== "تمت المراجعة" || status === "مكتمل") &&
-      (admin || !ADMIN_ONLY_STAGES.includes(s))
+  if (!admin && MAINTENANCE_CANCELLED_STATUSES.includes(status)) return [];
+  return MAINTENANCE_STAGES.filter(
+    s => s !== status && (admin || s !== MAINTENANCE_CANCELLED)
   );
 }
+/**
+ * Development requests (owner request 2026-12-28): ideas and improvements an institution's
+ * account submits, with optional photos. Not maintenance; the admin answers and moves them.
+ */
+export const DEVELOPMENT_STATUSES = [
+  "جديد",
+  "قيد الدراسة",
+  "معتمد",
+  "قيد التنفيذ",
+  "مكتمل",
+  "معتذر عنه",
+];
 export const TASK_TYPES = [
   "زيارة مسجد",
   "تحديث طلبات الصيانة",
@@ -268,13 +305,16 @@ export function todayRiyadh(): string {
   }).format(new Date());
 }
 export function isDone(r: OpsRecord) {
-  if (r.kind === "maintenance")
-    return ["مكتمل", "تمت المراجعة"].includes(r.status);
+  if (r.kind === "maintenance") return MAINTENANCE_DONE_STATUSES.includes(r.status);
   if (r.kind === "supply" || r.kind === "report")
     return ["معتمد", "مؤرشف"].includes(r.status);
   if (r.kind === "visit") return ["منفذة", "مكتمل"].includes(r.status);
   return ["مكتمل", "تمت المراجعة", "منفذة"].includes(r.status);
 }
 export function isLate(r: OpsRecord) {
+  if (r.kind === "maintenance") {
+    if (MAINTENANCE_CLOSED_STATUSES.includes(r.status)) return false;
+    if (r.status === MAINTENANCE_LATE) return true;
+  }
   return !!r.dueDate && r.dueDate < todayRiyadh() && !isDone(r);
 }

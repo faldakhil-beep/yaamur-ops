@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
 import { Filter, Search, X } from "lucide-react";
-import { todayRiyadh, type OpsRecord } from "@shared/ops";
+import {
+  MAINTENANCE_CLOSED_STATUSES,
+  MAINTENANCE_LATE,
+  maintenanceStatusLabel,
+  todayRiyadh,
+  type OpsRecord,
+} from "@shared/ops";
 
 /**
  * One filter for maintenance requests, used by every account that sees requests (owner request
@@ -31,7 +37,6 @@ export const EMPTY_FILTER: RequestFilter = {
   overdue: false,
 };
 
-const CLOSED = ["مكتمل", "تمت المراجعة", "مرفوض"];
 const URGENT = ["عاجلة", "عاجل", "طارئ", "طارئة", "عالية"];
 const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const norm = (v: string) =>
@@ -47,7 +52,10 @@ export const requestType = (r: OpsRecord) => s(r.data.type) || s(r.data.category
 export const isUrgentRequest = (r: OpsRecord) =>
   r.data.emergency === true || URGENT.includes(s(r.priority));
 export const isOverdueRequest = (r: OpsRecord) =>
-  !!r.dueDate && r.dueDate.slice(0, 10) < todayRiyadh() && !CLOSED.includes(r.status);
+  r.status === MAINTENANCE_LATE ||
+  (!!r.dueDate &&
+    r.dueDate.slice(0, 10) < todayRiyadh() &&
+    !MAINTENANCE_CLOSED_STATUSES.includes(r.status));
 const requestDay = (r: OpsRecord) => s(r.date || r.createdAt).slice(0, 10);
 
 export function activeFilterCount(f: RequestFilter) {
@@ -84,7 +92,7 @@ export function matchesRequest(
     r.data.supplier,
     r.data.requester,
     r.data.nextResponsible,
-    r.status,
+    maintenanceStatusLabel(r.status),
     nameOf(r.mosqueId),
     nameOf(r.institutionId),
     nameOf(r.assigneeId),
@@ -124,7 +132,7 @@ export function MaintenanceFilterBar({
   const [more, setMore] = useState(false);
   const options = useMemo(
     () => ({
-      status: uniq(requests.map(r => ({ value: r.status, label: r.status }))),
+      status: uniq(requests.map(r => ({ value: r.status, label: maintenanceStatusLabel(r.status) }))),
       mosqueId: uniq(requests.map(r => ({ value: r.mosqueId ?? "", label: nameOf(r.mosqueId) }))),
       institutionId: uniq(
         requests.map(r => ({ value: r.institutionId ?? "", label: nameOf(r.institutionId) }))

@@ -30,7 +30,15 @@ import {
   num,
 } from "@/components/ops/ui";
 import { deriveAlerts, deriveMetrics } from "@/lib/ops-metrics";
-import { todayRiyadh, isDone, type OpsRecord } from "@shared/ops";
+import {
+  MAINTENANCE_LATE,
+  MAINTENANCE_STAGES,
+  isDone,
+  maintenanceStageOf,
+  maintenanceStatusLabel,
+  todayRiyadh,
+  type OpsRecord,
+} from "@shared/ops";
 
 const ACTION_LABEL: Record<string, string> = {
   "/tasks": "متابعة",
@@ -73,46 +81,21 @@ export default function Home() {
     .slice()
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 5);
-  // Six-stage flow; older statuses are counted with the stage that replaced them.
-  const NEW_LIKE = ["جديد", "بانتظار الاعتماد", "قيد الانتظار"];
-  const ACCEPTED_LIKE = ["مقبول", "معتمد"];
-  const INSPECTION_LIKE = ["قيد المعاينة", "قيد التسعير", "بانتظار التوريد"];
-  const groups = [
-    {
-      label: "قيد المعاينة",
-      color: "#08704C",
-      count: metrics.maintenance.filter(r => INSPECTION_LIKE.includes(r.status))
-        .length,
-    },
-    {
-      label: "مقبول",
-      color: "#A2B366",
-      count: metrics.maintenance.filter(r => ACCEPTED_LIKE.includes(r.status))
-        .length,
-    },
-    {
-      label: "بانتظار التمويل",
-      color: "#C98A2E",
-      count: metrics.maintenance.filter(r => r.status === "بانتظار التمويل")
-        .length,
-    },
-    {
-      label: "قيد التنفيذ",
-      color: "#00A186",
-      count: metrics.maintenance.filter(r => r.status === "قيد التنفيذ").length,
-    },
-    {
-      label: "مكتملة ومراجَعة",
-      color: "#D2DED7",
-      count: metrics.maintenance.filter(isDone).length,
-    },
-    {
-      label: "جديدة",
-      color: "#EFD664",
-      count: metrics.maintenance.filter(r => NEW_LIKE.includes(r.status))
-        .length,
-    },
-  ];
+  const inStage = (stage: string) =>
+    metrics.maintenance.filter(r => maintenanceStageOf(r.status) === stage).length;
+  const STAGE_COLOR: Record<string, string> = {
+    جديد: "#EFD664",
+    "قيد التنفيذ": "#00A186",
+    "قيد التسعير": "#C98A2E",
+    مكتمل: "#D2DED7",
+    متأخر: "#B3452F",
+    ملغي: "#8E9690",
+  };
+  const groups = MAINTENANCE_STAGES.map(stage => ({
+    label: maintenanceStatusLabel(stage),
+    color: STAGE_COLOR[stage],
+    count: inStage(stage),
+  }));
   let offset = 0;
   const gradient = metrics.maintenance.length
     ? groups
@@ -185,35 +168,17 @@ export default function Home() {
           : dow === 4
             ? "آخر أيام الأسبوع"
             : "عطلة نهاية الأسبوع";
-  const newRequests = metrics.maintenance.filter(
-    r => r.status === "جديد" || r.status === "بانتظار الاعتماد"
-  ).length;
+  const newRequests = inStage("جديد");
   const tiles = [
-    {
-      label: "قيد التنفيذ",
-      tone: "green",
-      count: metrics.maintenance.filter(r => r.status === "قيد التنفيذ").length,
-    },
-    {
-      label: "قيد المعاينة",
-      tone: "gold",
-      count: metrics.maintenance.filter(r => INSPECTION_LIKE.includes(r.status))
-        .length,
-    },
-    {
-      label: "بانتظار التمويل",
-      tone: "gold",
-      count: metrics.maintenance.filter(r => r.status === "بانتظار التمويل")
-        .length,
-    },
-    {
-      label: "جديد ومقبول",
-      tone: "ivory",
-      count: metrics.maintenance.filter(r =>
-        [...NEW_LIKE, ...ACCEPTED_LIKE].includes(r.status)
-      ).length,
-    },
-  ];
+    { stage: "جديد", tone: "ivory" },
+    { stage: "قيد التنفيذ", tone: "green" },
+    { stage: "قيد التسعير", tone: "gold" },
+    { stage: MAINTENANCE_LATE, tone: "gold" },
+  ].map(t => ({
+    ...t,
+    label: maintenanceStatusLabel(t.stage),
+    count: inStage(t.stage),
+  }));
   return (
     <>
       <section className="home-hero">
@@ -322,7 +287,11 @@ export default function Home() {
           <Panel title="حالة الطلبات">
             <div className="status-tiles">
               {tiles.map(t => (
-                <Link href="/maintenance" className={"status-tile " + t.tone} key={t.label}>
+                <Link
+                  href={"/maintenance?status=" + encodeURIComponent(t.stage)}
+                  className={"status-tile " + t.tone}
+                  key={t.stage}
+                >
                   <strong>{num(t.count)}</strong>
                   <small>{t.label}</small>
                 </Link>
@@ -484,7 +453,7 @@ export default function Home() {
       <div className="dashboard-layout">
         <Panel
           title="حالة طلبات الصيانة"
-          subtitle="من رفع الطلب إلى اكتمال المراجعة"
+          subtitle="من رفع الطلب إلى اكتماله"
           action={
             <Link className="btn-link" href="/maintenance">
               عرض التفاصيل <ArrowUpLeft />
@@ -524,11 +493,7 @@ export default function Home() {
           >
             <span>تتحدث الحالات تلقائيًا مع كل إجراء</span>
             <span className="text-green">
-              {num(
-                metrics.maintenance.filter(r => r.status === "تمت المراجعة")
-                  .length
-              )}{" "}
-              تمت مراجعتها
+              {num(metrics.maintenance.filter(isDone).length)} مكتملة
             </span>
           </div>
         </Panel>
@@ -616,7 +581,7 @@ export default function Home() {
           rows={recent}
           onRow={() => (window.location.href = "/maintenance")}
           emptyTitle="لم تُضَف طلبات صيانة بعد"
-          emptyDescription="أضف أول طلب ليبدأ توثيق المعاينة والتسعير والتنفيذ والمراجعة."
+          emptyDescription="أضف أول طلب ليبدأ توثيق التسعير والتنفيذ والإنجاز."
           columns={[
             {
               key: "name",

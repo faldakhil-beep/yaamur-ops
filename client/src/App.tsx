@@ -31,6 +31,8 @@ import {
   Wallet,
   Eye,
   FileSignature,
+  CalendarClock,
+  Lightbulb,
 } from "lucide-react";
 import { hasFinancePermission } from "@shared/finance";
 import { Toaster } from "@/components/ui/sonner";
@@ -95,6 +97,12 @@ const ReportsPage = lazy(() =>
 const FinancePage = lazy(() =>
   import("@/pages/ops/Finance").then(m => ({ default: m.FinancePage }))
 );
+const PlansPage = lazy(() =>
+  import("@/pages/ops/Plans").then(m => ({ default: m.PlansPage }))
+);
+const DevelopmentPage = lazy(() =>
+  import("@/pages/ops/Development").then(m => ({ default: m.DevelopmentPage }))
+);
 const ArchivePage = lazy(() =>
   import("@/pages/ops/Archive").then(m => ({ default: m.ArchivePage }))
 );
@@ -123,6 +131,22 @@ const navigation = [
     icon: Wrench,
     section: "إدارة الأعمال",
     kind: "maintenance",
+  },
+  {
+    path: "/plans",
+    label: "خطة الصيانة الدورية",
+    icon: CalendarClock,
+    section: "إدارة الأعمال",
+    kind: "plan",
+    admin: true,
+  },
+  {
+    path: "/development",
+    label: "الطلبات التطويرية",
+    icon: Lightbulb,
+    section: "إدارة الأعمال",
+    kind: "development",
+    admin: true,
   },
   {
     path: "/inventory",
@@ -169,7 +193,7 @@ const navigation = [
   },
   {
     path: "/reports",
-    label: "التقارير الدورية",
+    label: "التقارير",
     icon: Files,
     section: "السجلات والمتابعة",
     kind: "report",
@@ -229,6 +253,8 @@ const kindRoute: Partial<Record<EntityKind, string>> = {
   asset: "/assets",
   expense: "/finance",
   funding: "/finance",
+  plan: "/plans",
+  development: "/development",
 };
 function BrandAuth({ children }: { children: ReactNode }) {
   return (
@@ -650,6 +676,8 @@ function Workspace() {
                 <RequestMaintenancePage />
               </Route>
               <Route path="/maintenance" component={MaintenancePage} />
+              <Route path="/plans" component={PlansPage} />
+              <Route path="/development" component={DevelopmentPage} />
               <Route path="/inventory" component={InventoryPage} />
               <Route path="/mosques" component={MosquesPage} />
               <Route path="/tasks" component={TasksPage} />

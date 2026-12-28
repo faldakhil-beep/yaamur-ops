@@ -12,7 +12,7 @@ import {
   Trash2,
   UserPlus,
 } from "lucide-react";
-import { WEEKDAY_LABELS, hasMaintenanceStatusPermission, type DailyTaskTemplate, type OpsRecord, type OpsUser } from "@shared/ops";
+import { MAINTENANCE_CLOSED_STATUSES, WEEKDAY_LABELS, hasMaintenanceStatusPermission, type DailyTaskTemplate, type OpsRecord, type OpsUser } from "@shared/ops";
 import { hasVisitReportPermission } from "@shared/visit-report";
 import { roleLabel, useOps } from "@/contexts/OpsContext";
 import { api } from "@/lib/ops-api";
@@ -444,7 +444,7 @@ export function openWorkOf(record: OpsRecord, records: OpsRecord[]) {
       r =>
         r.kind === "maintenance" &&
         (r.assigneeId === record.id || r.data.contractorId === record.id) &&
-        !["مكتمل", "تمت المراجعة", "مرفوض"].includes(r.status)
+        !MAINTENANCE_CLOSED_STATUSES.includes(r.status)
     ).length,
   };
 }

@@ -25,8 +25,15 @@ import {
   Wrench,
 } from "lucide-react";
 import {
+  MAINTENANCE_CANCELLED,
+  MAINTENANCE_CLOSED_STATUSES,
+  MAINTENANCE_DONE_STATUSES,
+  MAINTENANCE_LATE,
+  MAINTENANCE_PATH,
   MAINTENANCE_STAGES,
-  MAINTENANCE_REJECTED,
+  maintenanceStageOf,
+  maintenanceStatusLabel,
+  nextMaintenanceStage,
   hasMaintenanceStatusPermission,
   maintenanceStatusOptions,
   todayRiyadh,
@@ -68,30 +75,29 @@ import {
   num,
 } from "@/components/ops/ui";
 
-const CLOSED = ["مكتمل", "تمت المراجعة", MAINTENANCE_REJECTED];
+const CLOSED = MAINTENANCE_CLOSED_STATUSES;
 const STAGE_HELP: Record<string, string> = {
-  جديد: "طلب مرفوع بانتظار قبول مسؤول التشغيل.",
-  مقبول: "قُبل الطلب؛ الخطوة التالية إسناده لمقاول ومعاينته.",
-  "قيد المعاينة": "المقاول يعاين المشكلة ويحدد المواد والتكلفة.",
-  "بانتظار التمويل": "حُددت التكلفة والطلب ينتظر توفر التمويل قبل بدء التنفيذ.",
-  "قيد التنفيذ": "العمل جارٍ؛ أرفق صور الإنجاز ثم غيّر الحالة إلى «مكتمل».",
-  مكتمل: "اكتمل العمل؛ راجع صور الإنجاز ثم غيّر الحالة إلى «تمت المراجعة».",
-  "تمت المراجعة": "اكتملت دورة الطلب. يبقى الطلب ومرفقاته وتحديثاته محفوظة.",
-  [MAINTENANCE_REJECTED]: "رُفض الطلب. يبقى محفوظًا بسجله ومرفقاته.",
+  جديد: "طلب مرفوع بانتظار البدء فيه.",
+  "قيد التنفيذ": "العمل جارٍ. بعد المعاينة انقله إلى «قيد التسعير»، وبعد انتهاء العمل أرفق صور الإنجاز وحوّله إلى «مكتمل».",
+  "قيد التسعير": "تُحدَّد المواد والتكلفة؛ بعد اعتماد السعر يعود الطلب إلى «قيد التنفيذ».",
+  مكتمل: "اكتمل العمل. يبقى الطلب ومرفقاته وتحديثاته محفوظة.",
+  [MAINTENANCE_LATE]: "تجاوز الطلب موعده ويحتاج متابعة.",
+  [MAINTENANCE_CANCELLED]: "أُلغي الطلب. يبقى محفوظًا بسجله ومرفقاته.",
 };
 /** Plain next action shown in the requests table (owner request 2026-12-15). */
-const NEXT_ACTION: Record<string, string> = {
-  جديد: "قبول الطلب أو رفضه",
-  "قيد الانتظار": "قبول الطلب أو رفضه",
-  مقبول: "إسناد مقاول ومعاينة المشكلة",
-  "قيد المعاينة": "تحديد المواد والتكلفة",
-  "بانتظار التمويل": "توفير التمويل لبدء التنفيذ",
-  "قيد التسعير": "اعتماد التسعير",
-  "قيد التنفيذ": "إنهاء العمل وإرفاق صور الإنجاز",
-  مكتمل: "مراجعة صور الإنجاز",
-  "تمت المراجعة": "لا شيء — الطلب مغلق",
-  [MAINTENANCE_REJECTED]: "لا شيء — الطلب مرفوض",
-};
+function nextAction(record: OpsRecord) {
+  const stage = maintenanceStageOf(record.status);
+  if (stage === "جديد") return "البدء في الطلب أو إلغاؤه";
+  if (stage === "قيد التسعير") return "اعتماد السعر ثم التنفيذ";
+  if (stage === "قيد التنفيذ")
+    return nextMaintenanceStage(record) === "قيد التسعير"
+      ? "المعاينة وتحديد التكلفة"
+      : "إنهاء العمل وإرفاق صور الإنجاز";
+  if (stage === MAINTENANCE_LATE) return "متابعة سبب التأخر واستكمال العمل";
+  if (stage === "مكتمل") return "لا شيء — الطلب مكتمل";
+  if (stage === MAINTENANCE_CANCELLED) return "لا شيء — الطلب ملغي";
+  return "تحديد المرحلة الحالية للطلب";
+}
 
 type MaterialDraft = {
   name: string;
@@ -178,13 +184,10 @@ function AgeDate({ record }: { record: OpsRecord }) {
   );
 }
 function isOverdue(record: OpsRecord) {
-  return Boolean(
-    record.dueDate && record.dueDate < todayRiyadh() && !isClosed(record)
+  return (
+    record.status === MAINTENANCE_LATE ||
+    Boolean(record.dueDate && record.dueDate < todayRiyadh() && !isClosed(record))
   );
-}
-function nextStageOf(record: OpsRecord) {
-  const index = MAINTENANCE_STAGES.indexOf(record.status);
-  return index >= 0 ? MAINTENANCE_STAGES[index + 1] : undefined;
 }
 function auditDate(value: string) {
   const date = new Date(value);
@@ -907,6 +910,30 @@ function WorkflowTimeline({ record }: { record: OpsRecord }) {
       active = false;
     };
   }, [record.id, record.updatedAt]);
+  // «قيد التنفيذ» comes twice in the path: before the pricing and after it.
+  const moves = audit
+    .filter(e => e.after?.status && e.after.status !== e.before?.status)
+    .map(e => ({ ...e, stage: maintenanceStageOf(e.after.status) }))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const pricedAt = moves.findIndex(e => e.stage === "قيد التسعير");
+  const current = maintenanceStageOf(record.status);
+  const steps = MAINTENANCE_PATH.map((stage, index) => ({
+    stage,
+    last: moves
+      .filter(
+        (e, i) =>
+          e.stage === stage &&
+          (index === 1 ? pricedAt < 0 || i < pricedAt : index === 3 ? pricedAt >= 0 && i > pricedAt : true)
+      )
+      .at(-1),
+    now:
+      current === stage &&
+      (index === 1 ? pricedAt < 0 : index === 3 ? pricedAt >= 0 : true),
+  }));
+  for (const stage of [MAINTENANCE_LATE, MAINTENANCE_CANCELLED]) {
+    const last = moves.filter(e => e.stage === stage).at(-1);
+    if (last || current === stage) steps.push({ stage, last, now: current === stage });
+  }
   return (
     <Panel
       title="مسار الطلب"
@@ -919,37 +946,25 @@ function WorkflowTimeline({ record }: { record: OpsRecord }) {
       )}
       {loading && <p className="muted">جاري قراءة انتقالات الطلب…</p>}
       <ol className="detail-grid" style={{ paddingInlineStart: "1.5rem" }}>
-        {MAINTENANCE_STAGES.map(stage => {
-          const transitions = audit
-            .filter(
-              entry =>
-                entry.after?.status === stage && entry.before?.status !== stage
-            )
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-          const last = transitions.at(-1);
+        {steps.map(({ stage, last, now }, index) => {
           return (
-            <li
-              key={stage}
-              aria-current={record.status === stage ? "step" : undefined}
-            >
+            <li key={index} aria-current={now ? "step" : undefined}>
               <div className="row-actions">
-                {record.status === stage ? (
+                {now ? (
                   <ArrowLeft size={16} className="text-green" />
                 ) : last ? (
                   <CheckCircle2 size={16} className="text-green" />
                 ) : (
                   <Clock3 size={16} className="muted" />
                 )}
-                <strong
-                  className={record.status === stage ? "text-green" : undefined}
-                >
-                  {stage}
+                <strong className={now ? "text-green" : undefined}>
+                  {maintenanceStatusLabel(stage)}
                 </strong>
               </div>
               <p className="small muted">
                 {last
                   ? `${auditDate(last.createdAt)} · ${new Date(last.createdAt).toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" })} · ${last.actorName}`
-                  : record.status === stage
+                  : now
                     ? "الحالة الحالية؛ لا يوجد توقيت انتقال موثّق متاح."
                     : "لا يوجد انتقال موثّق لهذه المرحلة."}
               </p>
@@ -969,8 +984,8 @@ function WorkflowTimeline({ record }: { record: OpsRecord }) {
 }
 
 /**
- * «تغيير الحالة»: the admin picks any stage (or rejects) with a short note; a granted employee
- * picks any stage but the final review. «مكتمل» needs at least one completion photo.
+ * «تغيير الحالة»: the admin picks any stage with a short note; a granted employee picks any
+ * stage but cancelling. «مكتمل» needs at least one completion photo.
  */
 function StatusChanger({
   record,
@@ -981,7 +996,7 @@ function StatusChanger({
 }) {
   const { user, transition, busy } = useOps();
   const options = maintenanceStatusOptions(record.status, seesAll(user));
-  const next = nextStageOf(record);
+  const next = nextMaintenanceStage(record);
   const [target, setTarget] = useState(
     next && options.includes(next) ? next : (options[0] ?? "")
   );
@@ -1020,7 +1035,7 @@ function StatusChanger({
   if (!options.length)
     return (
       <InfoNotice>
-        {STAGE_HELP[record.status] || "تغيير حالة الطلب لدى مسؤول التشغيل."}
+        {STAGE_HELP[maintenanceStageOf(record.status)] || "تغيير حالة الطلب لدى مسؤول التشغيل."}
       </InfoNotice>
     );
 
@@ -1081,14 +1096,14 @@ function StatusChanger({
               className={
                 "status-option" +
                 (target === s ? " active" : "") +
-                (s === MAINTENANCE_REJECTED ? " reject" : "")
+                (s === MAINTENANCE_CANCELLED ? " reject" : "")
               }
               onClick={() => {
                 setTarget(s);
                 setError("");
               }}
             >
-              {s}
+              {maintenanceStatusLabel(s)}
             </button>
           ))}
         </div>
@@ -1098,7 +1113,7 @@ function StatusChanger({
             required
             value={note}
             onChange={e => setNote(e.target.value)}
-            placeholder="مثال: تم قبول الطلب وإسناده للمقاول"
+            placeholder="مثال: تمت المعاينة وبدأ تحديد التكلفة"
           />
         </Field>
         {target === "مكتمل" && (
@@ -1147,7 +1162,7 @@ function StatusChanger({
           ) : (
             <CheckCircle2 size={17} />
           )}
-          {submitting ? "جاري الحفظ…" : `حفظ الحالة: «${target}»`}
+          {submitting ? "جاري الحفظ…" : `حفظ الحالة: «${maintenanceStatusLabel(target)}»`}
         </button>
         <button type="button" className="btn btn-ghost" onClick={onDone}>
           إلغاء
@@ -1453,7 +1468,9 @@ function MaintenanceDetails({
         <div className="row-actions">
           <StatusBadge status={record.status} />
           {record.data.emergency && <StatusBadge status="طارئ" />}
-          {isOverdue(record) && <StatusBadge status="متأخر" />}
+          {isOverdue(record) && record.status !== MAINTENANCE_LATE && (
+            <StatusBadge status={MAINTENANCE_LATE} />
+          )}
         </div>
         {changingStatus && (
           <StatusChanger
@@ -1712,7 +1729,8 @@ export function MaintenancePage() {
   );
   const overdue = scoped.filter(isOverdue).length;
   const emergency = scoped.filter(r => r.data.emergency && !isClosed(r)).length;
-  const waitingReview = scoped.filter(r => r.status === "مكتمل").length;
+  const inStage = (stage: string) =>
+    scoped.filter(r => maintenanceStageOf(r.status) === stage).length;
   const openCount = scoped.filter(r => !isClosed(r)).length;
   const newContractor = admin ? scoped.filter(hasNewContractorActivity).length : 0;
   function changeTab(next: "active" | "closed" | "all") {
@@ -1726,7 +1744,7 @@ export function MaintenancePage() {
       <PageHead
         eyebrow="متابعة العناية بالمساجد"
         title="طلبات الصيانة"
-        subtitle="من وصف المشكلة إلى مراجعة الإنجاز؛ مسؤول واضح وإثبات محفوظ لكل إجراء."
+        subtitle="من وصف المشكلة إلى إثبات الإنجاز؛ مسؤول واضح وإثبات محفوظ لكل إجراء."
         action={
           <button
             type="button"
@@ -1761,36 +1779,27 @@ export function MaintenancePage() {
           icon={<Wrench size={21} />}
         />
         <Stat
-          label="قيد المعاينة"
-          value={num(scoped.filter(r => r.status === "قيد المعاينة").length)}
-          note="متابعة المقاول وقائمة المواد"
-          icon={<Eye size={21} />}
-        />
-        <Stat
-          label="بانتظار التمويل"
-          value={num(scoped.filter(r => r.status === "بانتظار التمويل").length)}
-          note="حُددت التكلفة ولم يُموَّل بعد"
-          icon={<Eye size={21} />}
-        />
-        <Stat
-          label="جديدة ومقبولة"
-          value={num(
-            scoped.filter(r => r.status === "جديد" || r.status === "مقبول")
-              .length
-          )}
-          note="بانتظار الإسناد والمعاينة"
+          label="طلبات جديدة"
+          value={num(inStage("جديد"))}
+          note="بانتظار البدء فيها"
           icon={<ClipboardList size={21} />}
         />
         <Stat
           label="قيد التنفيذ"
-          value={num(scoped.filter(r => r.status === "قيد التنفيذ").length)}
+          value={num(inStage("قيد التنفيذ"))}
           note={`${num(emergency)} طلب طارئ نشط`}
           icon={<Wrench size={21} />}
         />
         <Stat
-          label="مكتملة بانتظار المراجعة"
-          value={num(waitingReview)}
-          note={`${num(scoped.filter(r => r.status === "تمت المراجعة").length)} تمت مراجعتها`}
+          label="قيد التسعير"
+          value={num(inStage("قيد التسعير"))}
+          note="تحديد المواد والتكلفة"
+          icon={<Eye size={21} />}
+        />
+        <Stat
+          label="مكتملة"
+          value={num(scoped.filter(r => MAINTENANCE_DONE_STATUSES.includes(r.status)).length)}
+          note={`${num(inStage(MAINTENANCE_CANCELLED))} ملغاة`}
           icon={<ShieldCheck size={21} />}
         />
         <Stat
@@ -1801,17 +1810,16 @@ export function MaintenancePage() {
           icon={<Clock3 size={21} />}
         />
       </div>
-      {(overdue > 0 || emergency > 0 || waitingReview > 0) && (
-        <InfoNotice tone={overdue || emergency ? "amber" : "neutral"}>
+      {(overdue > 0 || emergency > 0) && (
+        <InfoNotice tone="amber">
           <strong>أولوية المتابعة: </strong>
-          {num(overdue)} طلب متأخر، {num(emergency)} طارئ نشط، و
-          {num(waitingReview)} طلب مكتمل ينتظر مراجعة المشرف. تبدأ القائمة
+          {num(overdue)} طلب متأخر، و{num(emergency)} طارئ نشط. تبدأ القائمة
           بالمتأخر ثم الطارئ.
         </InfoNotice>
       )}
       <Panel
         title="سجل الصيانة"
-        subtitle="المكتمل وتمت مراجعته يبقيان في السجل؛ الطلبات المؤرشفة منطقيًا متاحة في الأرشيف العام."
+        subtitle="المكتمل والملغي يبقيان في السجل؛ الطلبات المؤرشفة منطقيًا متاحة في الأرشيف العام."
         action={
           admin && filtered.length > 0 ? (
             <div className="row-actions">
@@ -1846,7 +1854,7 @@ export function MaintenancePage() {
             className={tab === "closed" ? "active" : ""}
             onClick={() => changeTab("closed")}
           >
-            المكتملة والمراجَعة{" "}
+            المكتملة والملغاة{" "}
             <span>{num(scoped.filter(isClosed).length)}</span>
           </button>
           <button
@@ -1990,7 +1998,7 @@ export function MaintenancePage() {
                 render: record => (
                   <div>
                     <StatusBadge status={record.status} />
-                    {isOverdue(record) && (
+                    {isOverdue(record) && record.status !== MAINTENANCE_LATE && (
                       <p className="small error-text">متأخر عن الاستحقاق</p>
                     )}
                     <ContractorBadge record={record} />
@@ -2016,12 +2024,10 @@ export function MaintenancePage() {
                 label: "الإجراء التالي",
                 render: record => {
                   const who = text(record.data.nextResponsible);
-                  const closed =
-                    record.status === "تمت المراجعة" ||
-                    record.status === MAINTENANCE_REJECTED;
+                  const closed = isClosed(record);
                   return (
                     <div>
-                      <b>{NEXT_ACTION[record.status] ?? "تحديد المرحلة الحالية للطلب"}</b>
+                      <b>{nextAction(record)}</b>
                       {!closed && (
                         <p className="small muted">
                           {who ? `المسؤول: ${who}` : "المسؤول: لم يُحدَّد"}
@@ -2086,8 +2092,8 @@ export function MaintenancePage() {
                 return (
                   <Panel
                     key={stage}
-                    title={stage}
-                    subtitle={`${num(stageRows.length)} طلب · ${STAGE_HELP[stage] || "متابعة الحالة المسجلة"}`}
+                    title={maintenanceStatusLabel(stage)}
+                    subtitle={`${num(stageRows.length)} طلب · ${STAGE_HELP[maintenanceStageOf(stage)] || "متابعة الحالة المسجلة"}`}
                   >
                     {stageRows.map(record => (
                       <article
@@ -2100,7 +2106,9 @@ export function MaintenancePage() {
                           {record.data.emergency && (
                             <StatusBadge status="طارئ" />
                           )}
-                          {isOverdue(record) && <StatusBadge status="متأخر" />}
+                          {isOverdue(record) && record.status !== MAINTENANCE_LATE && (
+                            <StatusBadge status={MAINTENANCE_LATE} />
+                          )}
                         </div>
                         <h3>{record.name}</h3>
                         <p className="small muted">

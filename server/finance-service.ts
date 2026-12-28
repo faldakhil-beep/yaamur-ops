@@ -114,6 +114,8 @@ export interface ExpenseInput {
   id?: string;
   institutionId?: string | null;
   mosqueId?: string | null;
+  /** Several mosques sharing the amount equally, instead of mosqueId. */
+  mosqueIds?: string[];
   maintenanceId?: string | null;
   date: string;
   amount: number;
@@ -121,6 +123,11 @@ export interface ExpenseInput {
   invoiceNo?: string;
   category: string;
   description?: string;
+  /**
+   * An amount already transferred to a service provider (owner request 2026-12-28): the admin
+   * records it directly, without waiting for the invoice file. Fixed when the entry is created.
+   */
+  transfer?: boolean;
 }
 
 /** Confirmed invoices linked to a request set its actual cost; audited on the request. */
@@ -176,6 +183,10 @@ export async function saveExpense(user: OpsActor, input: ExpenseInput): Promise<
     if (before?.status === EXPENSE_RECORDED && actor.role !== "admin")
       fail("الفاتورة مدونة؛ تعديلها للمدير فقط", "FORBIDDEN");
 
+    const transfer = before ? before.data.transfer === true : input.transfer === true;
+    if (transfer && actor.role !== "admin")
+      fail("تسجيل التحويلات لمزودي الخدمة للمدير فقط", "FORBIDDEN");
+
     const date = dateOf(input.date);
     const amount = amountOf(input.amount);
     const vendor = text(input.vendor, 300, "اسم المورد / الجهة", true);
@@ -194,6 +205,12 @@ export async function saveExpense(user: OpsActor, input: ExpenseInput): Promise<
     }
     if (!institutionId) fail("اختر المؤسسة (المحفظة) أو المسجد");
     await entity(tx, institutionId, "institution");
+    const mosqueIds = [...new Set(input.mosqueIds ?? [])];
+    if (mosqueIds.length === 1 || (mosqueIds.length && mosqueId))
+      fail("اختر مسجدًا واحدًا، أو أكثر من مسجد لتوزيع المبلغ بينها");
+    for (const id of mosqueIds)
+      if ((await entity(tx, id, "mosque")).institutionId !== institutionId)
+        fail("المسجد لا يتبع المؤسسة المحددة");
     const maintenanceId = input.maintenanceId || null;
     if (maintenanceId) {
       const request = await entity(tx, maintenanceId, "maintenance");
@@ -207,16 +224,24 @@ export async function saveExpense(user: OpsActor, input: ExpenseInput): Promise<
       vendor,
       invoiceNo: invoiceNo || null,
       category: input.category,
+      mosqueIds,
       description: description || null,
       maintenanceId,
+      ...(transfer && !before
+        ? {
+            transfer: true,
+            recordedBy: actor.name || `مستخدم ${actor.id}`,
+            recordedAt: new Date().toISOString(),
+          }
+        : {}),
     };
-    const name = `فاتورة — ${vendor}${invoiceNo ? ` (${invoiceNo})` : ""}`;
+    const name = `${transfer ? "تحويل" : "فاتورة"} — ${vendor}${invoiceNo ? ` (${invoiceNo})` : ""}`;
     const after: OpsRecord = before
       ? { ...before, name, date, institutionId, mosqueId, data }
       : newRecord(actor, {
           kind: "expense",
           name,
-          status: EXPENSE_PENDING,
+          status: transfer ? EXPENSE_RECORDED : EXPENSE_PENDING,
           date,
           institutionId,
           mosqueId,

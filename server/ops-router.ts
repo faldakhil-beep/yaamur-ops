@@ -9,6 +9,7 @@ import {
   contractorRespond,
   contractorUpdate,
   donorDashboard,
+  ensurePlanRequests,
   generateVisits,
   isIsoDate,
   issueMyStock,
@@ -23,6 +24,7 @@ import {
   setOpsUser,
   snapshot,
   stockMove,
+  submitDevelopment,
   transitionRecord,
 } from "./ops-service";
 import {
@@ -72,7 +74,24 @@ export const opsRouter = router({
   snapshot: opsProcedure.query(({ ctx }) => snapshot(ctx.user)),
   save: opsProcedure
     .input(saveInput)
-    .mutation(({ ctx, input }) => saveOpsRecord(ctx.user, input)),
+    .mutation(async ({ ctx, input }) => {
+      const saved = await saveOpsRecord(ctx.user, input);
+      // A new or changed plan raises what is already due at once; the timer repeats it anyway.
+      if (saved.kind === "plan")
+        await ensurePlanRequests().catch(e => console.error("Plan requests failed:", e?.message));
+      return saved;
+    }),
+  submitDevelopment: opsProcedure
+    .input(
+      z
+        .object({
+          title: z.string().trim().min(1).max(200),
+          description: z.string().trim().min(1).max(5000),
+          mosqueId: id.nullable().optional(),
+        })
+        .strict()
+    )
+    .mutation(({ ctx, input }) => submitDevelopment(ctx.user, input)),
   remove: opsProcedure
     .input(z.object({ id }).strict())
     .mutation(({ ctx, input }) => removeRecord(ctx.user, input.id)),
@@ -195,6 +214,7 @@ export const opsRouter = router({
           id: id.optional(),
           institutionId: id.nullable().optional(),
           mosqueId: id.nullable().optional(),
+          mosqueIds: z.array(id).max(200).optional(),
           maintenanceId: id.nullable().optional(),
           date: z.string().max(10),
           amount: z.number().finite(),
@@ -202,6 +222,7 @@ export const opsRouter = router({
           invoiceNo: z.string().max(100).optional(),
           category: z.string().max(100),
           description: z.string().max(2000).optional(),
+          transfer: z.boolean().optional(),
         })
         .strict()
     )

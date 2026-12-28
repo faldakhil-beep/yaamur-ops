@@ -51,7 +51,8 @@ import {
 } from "@/components/ops/ui";
 import { TranslatedNote } from "@/components/ops/Translated";
 import {
-  MAINTENANCE_REJECTED,
+  MAINTENANCE_CANCELLED,
+  maintenanceStatusLabel,
   MAINTENANCE_STATUS_PERMISSION_LABEL,
   hasMaintenanceStatusPermission,
   maintenanceStatusOptions,
@@ -746,11 +747,13 @@ function MaintenanceUpdates({ task }: { task: OpsRecord }) {
                         ? maintenanceStatusOptions(
                             available.find(r => r.id === row.id)?.status ?? row.status,
                             admin
-                          ).filter(s => s !== "مكتمل" && s !== MAINTENANCE_REJECTED)
+                          ).filter(s => s !== "مكتمل" && s !== MAINTENANCE_CANCELLED)
                         : []),
                     ]),
                   ].map(s => (
-                    <option key={s}>{s}</option>
+                    <option key={s} value={s}>
+                      {maintenanceStatusLabel(s)}
+                    </option>
                   ))}
                 </select>
               </Field>

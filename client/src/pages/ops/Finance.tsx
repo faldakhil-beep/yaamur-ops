@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Ban,
   Pencil,
+  Send,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useOps } from "@/contexts/OpsContext";
@@ -85,7 +86,7 @@ export function FinancePage() {
   const [month, setMonth] = useState("");
   const [search, setSearch] = useState("");
   const [showVoided, setShowVoided] = useState(false);
-  const [editExpense, setEditExpense] = useState<OpsRecord | "new" | null>(null);
+  const [editExpense, setEditExpense] = useState<OpsRecord | "new" | "transfer" | null>(null);
   const [editFunding, setEditFunding] = useState<OpsRecord | "new" | null>(null);
   const [detail, setDetail] = useState<OpsRecord | null>(null);
 
@@ -145,7 +146,7 @@ export function FinancePage() {
     const head = ["التاريخ", "النوع", "القيد", "المحفظة", "المسجد", "التصنيف", "رقم الفاتورة", "المبلغ", "الحالة", "عدد المرفقات"];
     const lines = rows.map(r => [
       r.date || "",
-      r.kind === "expense" ? "فاتورة" : r.data.type,
+      r.kind === "expense" ? (r.data.transfer ? "تحويل" : "فاتورة") : r.data.type,
       r.name,
       names.get(r.institutionId || "") || "",
       names.get(r.mosqueId || "") || "",
@@ -176,7 +177,7 @@ export function FinancePage() {
       <PageHead
         eyebrow="السجلات والمتابعة"
         title="المالية والمحافظ"
-        subtitle="محفظة لكل مؤسسة داعمة: الإيداعات، والفواتير المدونة، والمتبقي. لا يُخصم مصروف قبل رفع فاتورته."
+        subtitle="محفظة لكل مؤسسة داعمة: الإيداعات، والفواتير المدونة، والمتبقي. تُخصم الفاتورة بعد رفعها، ويُخصم التحويل لمزود الخدمة عند تسجيله."
         action={
           <>
             <button className="btn btn-secondary" onClick={exportCsv} disabled={!rows.length}>
@@ -185,6 +186,11 @@ export function FinancePage() {
             {data.canFund && (
               <button className="btn btn-secondary" onClick={() => setEditFunding("new")}>
                 <PiggyBank size={16} /> تغذية محفظة
+              </button>
+            )}
+            {data.canFund && (
+              <button className="btn btn-secondary" onClick={() => setEditExpense("transfer")}>
+                <Send size={16} /> تحويل لمزود خدمة
               </button>
             )}
             <button className="btn btn-primary" onClick={() => setEditExpense("new")}>
@@ -255,7 +261,7 @@ export function FinancePage() {
       )}
 
       {totals.byCategory.length > 0 && (
-        <Panel title="المصروفات حسب التصنيف" subtitle="الفواتير المدونة فقط.">
+        <Panel title="المصروفات حسب المسار" subtitle="الفواتير المدونة فقط.">
           <div className="category-bars">
             {totals.byCategory.map(c => (
               <div className="category-bar" key={c.category} title={`${c.category}: ${sar(c.amount)}`}>
@@ -275,7 +281,7 @@ export function FinancePage() {
           <SearchBox value={search} onChange={setSearch} placeholder="المورد، رقم الفاتورة، المسجد..." />
           <select value={kind} onChange={e => setKind(e.target.value)} aria-label="نوع القيد">
             <option value="all">كل القيود</option>
-            <option value="expense">الفواتير</option>
+            <option value="expense">الفواتير والتحويلات</option>
             <option value="funding">الإيداعات والتسويات</option>
           </select>
           <select value={status} onChange={e => setStatus(e.target.value)} aria-label="الحالة">
@@ -298,10 +304,17 @@ export function FinancePage() {
             { key: "date", label: "التاريخ", render: r => formatDate(r.date) },
             { key: "name", label: "القيد", render: r => r.name },
             { key: "wallet", label: "المحفظة", render: r => names.get(r.institutionId || "") || "—" },
-            { key: "mosque", label: "المسجد", render: r => names.get(r.mosqueId || "") || "—" },
+            {
+              key: "mosque",
+              label: "المسجد",
+              render: r =>
+                r.data.mosqueIds?.length
+                  ? `${r.data.mosqueIds.length} مساجد بالتساوي`
+                  : names.get(r.mosqueId || "") || "—",
+            },
             {
               key: "category",
-              label: "التصنيف",
+              label: "المسار",
               render: r => (r.kind === "expense" ? r.data.category : r.data.type),
             },
             {
@@ -327,7 +340,12 @@ export function FinancePage() {
       {editExpense && (
         <ExpenseForm
           data={data}
-          record={editExpense === "new" ? null : editExpense}
+          record={typeof editExpense === "string" ? null : editExpense}
+          transfer={
+            typeof editExpense === "string"
+              ? editExpense === "transfer"
+              : editExpense.data.transfer === true
+          }
           onClose={() => setEditExpense(null)}
           onSaved={async saved => {
             setEditExpense(null);
@@ -383,17 +401,24 @@ export function FinancePage() {
 function ExpenseForm({
   data,
   record,
+  transfer,
   onClose,
   onSaved,
 }: {
   data: FinanceOverview;
   record: OpsRecord | null;
+  /** An amount already transferred to a service provider, instead of an invoice. */
+  transfer: boolean;
   onClose: () => void;
   onSaved: (r: OpsRecord) => void;
 }) {
   const { run, busy } = useOps();
   const [institutionId, setInstitutionId] = useState(record?.institutionId || "");
   const [mosqueId, setMosqueId] = useState(record?.mosqueId || "");
+  // «عدة مساجد»: the amount is shared equally between the ticked ones.
+  const [shared, setShared] = useState<string[] | null>(
+    record?.data.mosqueIds?.length ? record.data.mosqueIds : null
+  );
   const [maintenanceId, setMaintenanceId] = useState(record?.data.maintenanceId || "");
   const [date, setDate] = useState(record?.date || todayRiyadh());
   const [amount, setAmount] = useState(record ? String(record.data.amount) : "");
@@ -405,20 +430,26 @@ function ExpenseForm({
   const mosques = data.mosques.filter(m => !institutionId || m.institutionId === institutionId);
   const requests = data.maintenance.filter(m => mosqueId && m.mosqueId === mosqueId);
   return (
-    <Modal open title={record ? "تعديل الفاتورة" : "فاتورة جديدة"} onClose={onClose} wide>
+    <Modal open title={
+        transfer
+          ? record ? "تعديل التحويل" : "تسجيل مبلغ محوّل لمزود خدمة"
+          : record ? "تعديل الفاتورة" : "فاتورة جديدة"
+      } onClose={onClose} wide>
       <form
         onSubmit={e => {
           e.preventDefault();
           const p = checkAmount(amount);
           if (p) return setProblem(p);
           if (!institutionId && !mosqueId) return setProblem("اختر المحفظة أو المسجد");
+          if (shared && shared.length < 2) return setProblem("اختر مسجدين على الأقل لتوزيع المبلغ بينهما");
           setProblem("");
           void run(
             () =>
               api.saveExpense({
                 id: record?.id,
                 institutionId: institutionId || null,
-                mosqueId: mosqueId || null,
+                mosqueId: shared ? null : mosqueId || null,
+                mosqueIds: shared ?? [],
                 maintenanceId: maintenanceId || null,
                 date,
                 amount: Number(amount),
@@ -426,8 +457,13 @@ function ExpenseForm({
                 invoiceNo,
                 category,
                 description,
+                ...(transfer && !record ? { transfer: true } : {}),
               }),
-            record ? "حُفظت التعديلات" : "حُفظت الفاتورة؛ ارفع صورتها الآن لتدوينها"
+            record
+              ? "حُفظت التعديلات"
+              : transfer
+                ? "سُجل التحويل وخُصم من المحفظة"
+                : "حُفظت الفاتورة؛ ارفع صورتها الآن لتدوينها"
           )
             .then(onSaved)
             .catch(() => {});
@@ -440,6 +476,7 @@ function ExpenseForm({
               onChange={e => {
                 setInstitutionId(e.target.value);
                 setMosqueId("");
+                setShared(null);
                 setMaintenanceId("");
               }}
             >
@@ -453,8 +490,15 @@ function ExpenseForm({
           </Field>
           <Field label="المسجد" hint="اختياري؛ مصروف عام للمؤسسة إن تُرك فارغًا.">
             <select
-              value={mosqueId}
+              value={shared ? "shared" : mosqueId}
               onChange={e => {
+                if (e.target.value === "shared") {
+                  setShared(mosques.map(m => m.id));
+                  setMosqueId("");
+                  setMaintenanceId("");
+                  return;
+                }
+                setShared(null);
                 const m = data.mosques.find(x => x.id === e.target.value);
                 setMosqueId(e.target.value);
                 if (m?.institutionId) setInstitutionId(m.institutionId);
@@ -462,6 +506,9 @@ function ExpenseForm({
               }}
             >
               <option value="">— بدون مسجد —</option>
+              {institutionId && mosques.length > 1 && (
+                <option value="shared">عدة مساجد (توزيع بالتساوي)</option>
+              )}
               {mosques.map(m => (
                 <option key={m.id} value={m.id}>
                   {m.name}
@@ -469,7 +516,7 @@ function ExpenseForm({
               ))}
             </select>
           </Field>
-          <Field label="تاريخ الفاتورة" required>
+          <Field label={transfer ? "تاريخ التحويل" : "تاريخ الفاتورة"} required>
             <input type="date" required value={date} max={todayRiyadh()} onChange={e => setDate(e.target.value)} />
           </Field>
           <Field label="المبلغ (ر.س) شامل الضريبة" required>
@@ -482,13 +529,13 @@ function ExpenseForm({
               placeholder="0.00"
             />
           </Field>
-          <Field label="المورد / الجهة" required>
+          <Field label={transfer ? "مزود الخدمة" : "المورد / الجهة"} required>
             <input required value={vendor} maxLength={300} onChange={e => setVendor(e.target.value)} />
           </Field>
-          <Field label="رقم الفاتورة">
+          <Field label={transfer ? "رقم الحوالة أو الفاتورة" : "رقم الفاتورة"}>
             <input value={invoiceNo} maxLength={100} dir="ltr" onChange={e => setInvoiceNo(e.target.value)} />
           </Field>
-          <Field label="التصنيف" required>
+          <Field label="المسار" required hint="يحدد مكان المبلغ في التقرير الشهري والنصفي.">
             <select value={category} onChange={e => setCategory(e.target.value)}>
               {EXPENSE_CATEGORIES.map(c => (
                 <option key={c}>{c}</option>
@@ -509,16 +556,40 @@ function ExpenseForm({
             </select>
           </Field>
         </div>
-        <Field label="الوصف">
+        {shared && (
+          <div className="field">
+            <span>يوزَّع المبلغ بالتساوي على</span>
+            <div className="plan-mosques">
+              {mosques.map(m => (
+                <label key={m.id}>
+                  <input
+                    type="checkbox"
+                    checked={shared.includes(m.id)}
+                    onChange={e =>
+                      setShared(c =>
+                        e.target.checked ? [...(c ?? []), m.id] : (c ?? []).filter(x => x !== m.id)
+                      )
+                    }
+                  />{" "}
+                  {m.name}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+        <Field label={transfer ? "البيان (يظهر في التقرير المالي)" : "الوصف"}>
           <textarea rows={2} value={description} maxLength={2000} onChange={e => setDescription(e.target.value)} />
         </Field>
         {problem && <p className="error-text">{problem}</p>}
-        {!record && (
+        {!record && transfer && (
+          <InfoNotice>يُخصم المبلغ من المحفظة عند الحفظ ويظهر في التقرير المالي. إرفاق إيصال التحويل اختياري بعد الحفظ.</InfoNotice>
+        )}
+        {!record && !transfer && (
           <InfoNotice>بعد الحفظ تُفتح الفاتورة لرفع صورتها أو ملف PDF، ثم «تدوين» لخصمها من المحفظة.</InfoNotice>
         )}
         <div className="form-actions">
           <button className="btn btn-primary" disabled={busy}>
-            {record ? "حفظ التعديلات" : "حفظ ومتابعة لرفع الفاتورة"}
+            {record ? "حفظ التعديلات" : transfer ? "تسجيل التحويل" : "حفظ ومتابعة لرفع الفاتورة"}
           </button>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             إلغاء
@@ -665,14 +736,18 @@ function EntryDetail({
         </div>
         <div>
           <small>المسجد</small>
-          <b>{names.get(record.mosqueId || "") || "—"}</b>
+          <b>
+            {record.data.mosqueIds?.length
+              ? record.data.mosqueIds.map((id: string) => names.get(id) || "—").join("، ")
+              : names.get(record.mosqueId || "") || "—"}
+          </b>
         </div>
         <div>
           <small>التاريخ</small>
           <b>{formatDate(record.date)}</b>
         </div>
         <div>
-          <small>{expense ? "التصنيف" : "النوع"}</small>
+          <small>{expense ? "المسار" : "النوع"}</small>
           <b>{expense ? record.data.category : record.data.type}</b>
         </div>
         {expense && (
@@ -718,7 +793,13 @@ function EntryDetail({
         <AttachmentBox
           recordId={record.id}
           readOnly={voided || (!expense && !admin)}
-          label={expense ? "ارفع صورة الفاتورة أو PDF" : "إرفاق إيصال الإيداع"}
+          label={
+            record.data.transfer
+              ? "إرفاق إيصال التحويل"
+              : expense
+                ? "ارفع صورة الفاتورة أو PDF"
+                : "إرفاق إيصال الإيداع"
+          }
           onFiles={files => {
             if (files.length !== fileCount) {
               setFileCount(files.length);

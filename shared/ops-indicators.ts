@@ -1,4 +1,8 @@
-import type { OpsRecord } from "./ops";
+import {
+  MAINTENANCE_CANCELLED_STATUSES,
+  MAINTENANCE_DONE_STATUSES,
+  type OpsRecord,
+} from "./ops";
 
 /**
  * Per-mosque indicators shown on each mosque page (owner decisions 2026-12-07):
@@ -12,7 +16,6 @@ import type { OpsRecord } from "./ops";
  */
 export const CLEANING_TASK_TYPE = "نظافة المسجد";
 const DONE_TASK = ["مكتمل", "تمت المراجعة"];
-const DONE_MAINTENANCE = ["مكتمل", "تمت المراجعة"];
 
 export interface Ratio {
   percent: number | null; // null when there is nothing to measure
@@ -122,8 +125,14 @@ export function mosqueIndicators(
   const taskDone = (t: OpsRecord) => DONE_TASK.includes(t.status) || !!t.completedAt;
   const cleaning = tasks.filter(isCleaningTask);
   // Maintenance
-  const requests = live.filter(r => r.kind === "maintenance" && r.mosqueId === mosqueId);
-  const completed = requests.filter(r => DONE_MAINTENANCE.includes(r.status)).length;
+  // Cancelled requests are neither open nor completed work.
+  const requests = live.filter(
+    r =>
+      r.kind === "maintenance" &&
+      r.mosqueId === mosqueId &&
+      !MAINTENANCE_CANCELLED_STATUSES.includes(r.status)
+  );
+  const completed = requests.filter(r => MAINTENANCE_DONE_STATUSES.includes(r.status)).length;
   return {
     period: { from, to: today },
     stock: {

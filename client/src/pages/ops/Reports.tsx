@@ -38,6 +38,7 @@ import {
   num,
   Spinner,
 } from "@/components/ops/ui";
+import { InstitutionLogos, InstitutionReportPanel } from "@/components/ops/InstitutionReports";
 import { REPORT_TYPES, todayRiyadh, isDone, type OpsRecord } from "@shared/ops";
 
 type FinancialLine = { label: string; amount: string };
@@ -358,7 +359,7 @@ export function ReportsPage() {
     <div className="page-grid">
       <PageHead
         eyebrow="المعرفة والأثر"
-        title="التقارير الدورية"
+        title="التقارير"
         subtitle="من أعمال الفترة إلى تقرير موثّق؛ راجع البيانات ثم احفظ النسخة المعتمدة مع أصولها."
         action={
           <button
@@ -373,6 +374,9 @@ export function ReportsPage() {
           </button>
         }
       />
+      <InstitutionReportPanel institutions={institutions} />
+      <InstitutionLogos institutions={institutions} />
+      <h2 className="section-heading">التقارير المحررة يدويًا</h2>
       <div className="stats-grid">
         <Stat
           label="التقارير النشطة"

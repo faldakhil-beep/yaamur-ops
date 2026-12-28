@@ -17,6 +17,10 @@ import {
   claimAdmin,
   DEFAULT_MIGRATION,
   employeeProjection,
+  ensurePlanRequests,
+  markLateRequests,
+  withHistory,
+  assertAttachmentWriteAccess,
   isIsoDate,
   matchesSetupCode,
   nextStockBalance,
@@ -29,7 +33,25 @@ import {
   validateMaintenanceTransition,
 } from "./ops-service";
 import type { OpsActor } from "./ops-service";
-import { todayRiyadh, type OpsRecord } from "../shared/ops";
+import {
+  LEGACY_MAINTENANCE_STATUS_MAP,
+  MAINTENANCE_STAGES,
+  isLate,
+  nextMaintenanceStage,
+  todayRiyadh,
+  type OpsRecord,
+} from "../shared/ops";
+import { addDays, addMonths, checkPlan, planDueDates, planPeriodLabel } from "../shared/plans";
+import {
+  buildInstitutionReport,
+  firstCompletedAt,
+  reportRange,
+  requestClosure,
+  responseDeadline,
+} from "../shared/institution-report";
+import { institutionReportPdf } from "./institution-report";
+import { renderMonthlyReport } from "./institution-report-pdf";
+import { renderHalfYearReport } from "./institution-half-report-pdf";
 import type { TrpcContext } from "./_core/context";
 import {
   REPORT_ITEM_KEYS,
@@ -1794,82 +1816,40 @@ describe("stock and workflow pure validation", () => {
       writes.mock.calls.find(c => c[0] === "update" && c[1] === opsRecords)?.[2]
     ).not.toHaveProperty("uniqueKey");
   });
-  it("six stages: admin picks any stage, staff change nothing, proof and review rules hold", () => {
-    // Staff cannot accept or move requests, nor report them done (owner decision 2026-12-15).
-    expect(() =>
-      validateMaintenanceTransition("جديد", "مقبول", false, false, undefined, 0)
-    ).toThrow();
-    // The admin may jump stages and reject.
-    expect(() =>
-      validateMaintenanceTransition("جديد", "قيد التنفيذ", true, false, undefined, 0)
-    ).not.toThrow();
-    expect(() =>
-      validateMaintenanceTransition("مقبول", "مرفوض", true, false, undefined, 0)
-    ).not.toThrow();
-    // Imported/older statuses can be moved into the six stages, never into older ones.
-    expect(() =>
-      validateMaintenanceTransition("قيد الانتظار", "مقبول", true, false, undefined, 0)
-    ).not.toThrow();
-    expect(() =>
-      validateMaintenanceTransition("جديد", "قيد التسعير", true, false, undefined, 0)
-    ).toThrow("مرحلة صيانة غير صحيحة");
-    // Admin still needs completion photos for «مكتمل».
-    expect(() =>
-      validateMaintenanceTransition("قيد المعاينة", "مكتمل", true, false, undefined, 0)
-    ).toThrow();
-    expect(() =>
-      validateMaintenanceTransition(
-        "قيد التنفيذ",
-        "مكتمل",
-        false,
-        false,
-        undefined,
-        0
-      )
-    ).toThrow();
-    expect(() =>
-      validateMaintenanceTransition(
-        "قيد التنفيذ",
-        "مكتمل",
-        false,
-        false,
-        undefined,
-        1
-      )
-    ).toThrow("لمسؤول التشغيل فقط");
-    expect(() =>
-      validateMaintenanceTransition("قيد التنفيذ", "مكتمل", true, false, undefined, 1)
-    ).not.toThrow();
-    expect(() =>
-      validateMaintenanceTransition(
-        "قيد التنفيذ",
-        "تمت المراجعة",
-        true,
-        true,
-        "طارئ",
-        1
-      )
-    ).toThrow();
-    expect(() =>
-      validateMaintenanceTransition(
-        "مكتمل",
-        "تمت المراجعة",
-        false,
-        false,
-        undefined,
-        1
-      )
-    ).toThrow();
-    expect(() =>
-      validateMaintenanceTransition(
-        "مكتمل",
-        "تمت المراجعة",
-        true,
-        false,
-        undefined,
-        1
-      )
-    ).not.toThrow();
+  it("request stages: admin picks any stage, staff change nothing, completion needs a photo", () => {
+    expect(MAINTENANCE_STAGES).toEqual([
+      "جديد", "قيد التنفيذ", "قيد التسعير", "مكتمل", "متأخر", "ملغي",
+    ]);
+    const move = (from: string, to: string, admin = true, proof = 0) => () =>
+      validateMaintenanceTransition(from, to, admin, false, undefined, proof);
+    expect(move("جديد", "قيد التنفيذ", false)).toThrow("لمسؤول التشغيل فقط");
+    for (const [from, to] of [
+      ["جديد", "قيد التنفيذ"],
+      ["قيد التنفيذ", "قيد التسعير"],
+      ["قيد التسعير", "قيد التنفيذ"],
+      ["قيد التنفيذ", "متأخر"],
+      ["متأخر", "ملغي"],
+      ["ملغي", "جديد"],
+      // Older statuses move into the new stages, never back into older ones.
+      ["قيد الانتظار", "قيد التنفيذ"],
+    ])
+      expect(move(from, to)).not.toThrow();
+    for (const old of ["مقبول", "قيد المعاينة", "بانتظار التمويل", "تمت المراجعة", "مرفوض"])
+      expect(move("جديد", old, true, 1)).toThrow("مرحلة صيانة غير صحيحة");
+    expect(move("قيد التنفيذ", "مكتمل")).toThrow("صور إنجاز");
+    expect(move("قيد التنفيذ", "مكتمل", true, 1)).not.toThrow();
+    // Every older status maps onto a current stage.
+    for (const stage of Object.values(LEGACY_MAINTENANCE_STATUS_MAP))
+      expect(MAINTENANCE_STAGES).toContain(stage);
+  });
+  it("suggests the work stage again once the cost was priced", () => {
+    const next = (status: string, ...past: string[]) =>
+      nextMaintenanceStage({ status, data: { history: past.map(s => ({ status: s })) } });
+    expect(next("جديد")).toBe("قيد التنفيذ");
+    expect(next("قيد التنفيذ", "جديد")).toBe("قيد التسعير");
+    expect(next("قيد التسعير")).toBe("قيد التنفيذ");
+    expect(next("قيد التنفيذ", "قيد التسعير", "قيد التنفيذ")).toBe("مكتمل");
+    expect(next("مكتمل")).toBeUndefined();
   });
   describe("status permission granted to an employee (owner decision 2026-12-27)", () => {
     const file = (createdBy: number, id = "f1") => ({ id, recordId: "r1", mimeType: "image/jpeg", createdBy });
@@ -1891,20 +1871,19 @@ describe("stock and workflow pure validation", () => {
     const move = (status: string, data?: Record<string, any>) =>
       opsRouter.createCaller(ctx(employee)).transition({ id: "r1", status, note: "تحديث", data });
     it("moves a request and records who did it; refused without the grant", async () => {
-      const { writes } = setup("مقبول", true);
+      const { writes } = setup("قيد التسعير", true);
       const moved = await move("قيد التنفيذ");
       expect(moved.status).toBe("قيد التنفيذ");
       const row = writes.mock.calls.find(c => c[1] === opsRecords)![2];
       expect(row.data.history.at(-1)).toMatchObject({ status: "قيد التنفيذ", actorId: employee.id });
-      const denied = setup("مقبول", false);
+      const denied = setup("قيد التسعير", false);
       await expect(move("قيد التنفيذ")).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(denied.writes).not.toHaveBeenCalled();
     });
-    it("leaves the final review, the rejection and requests closed by them to the admin", async () => {
+    it("leaves cancelling and reopening a cancelled request to the admin", async () => {
       for (const [from, to] of [
-        ["مكتمل", "تمت المراجعة"],
-        ["جديد", "مرفوض"],
-        ["تمت المراجعة", "قيد التنفيذ"],
+        ["جديد", "ملغي"],
+        ["ملغي", "جديد"],
         ["مرفوض", "جديد"],
       ]) {
         setup(from, true);
@@ -2663,7 +2642,7 @@ describe("finance ledger (wallets, invoices, deposits)", () => {
       institutionId: "i1",
       mosqueId: "m1",
       date: "2026-12-01",
-      data: { amount: 100, vendor: "مورد", category: "نظافة", ...data },
+      data: { amount: 100, vendor: "مورد", category: "العناية", ...data },
       ...extra,
     });
   const recordWrites = (db: ReturnType<typeof fakeDb>) =>
@@ -2673,7 +2652,7 @@ describe("finance ledger (wallets, invoices, deposits)", () => {
     date: "2026-12-01",
     amount: 250.75,
     vendor: "مؤسسة التوريد",
-    category: "نظافة",
+    category: "العناية",
   };
 
   it("computes each wallet from deposits and recorded invoices only", () => {
@@ -2681,14 +2660,14 @@ describe("finance ledger (wallets, invoices, deposits)", () => {
       record("f1", "funding", { institutionId: "i1", data: { type: "إيداع", amount: 1000 } }),
       record("f2", "funding", { institutionId: "i1", data: { type: "تسوية", amount: -50 } }),
       record("f3", "funding", { institutionId: "i2", data: { type: "إيداع", amount: 999 } }),
-      expense("e1", { status: "مدونة" }, { amount: 200.5, category: "نظافة" }),
-      expense("e2", { status: "مدونة", date: "2026-11-03" }, { amount: 0.1, category: "أخرى" }),
+      expense("e1", { status: "مدونة" }, { amount: 200.5, category: "العناية" }),
+      expense("e2", { status: "مدونة", date: "2026-11-03" }, { amount: 0.1, category: "الهوية" }),
       expense("e3", {}, { amount: 100 }),
       expense("e4", { status: "مدونة", archivedAt: "2026-12-02T00:00:00.000Z" }, { amount: 300 }),
     ];
     const w = walletSummary(rows, "i1");
     expect(w).toMatchObject({ funded: 950, spent: 200.6, remaining: 749.4, pending: 100, pendingCount: 1 });
-    expect(w.byCategory[0]).toEqual({ category: "نظافة", amount: 200.5 });
+    expect(w.byCategory[0]).toEqual({ category: "العناية", amount: 200.5 });
     expect(w.byMonth.map(m => m.month)).toEqual(["2026-11", "2026-12"]);
     expect(linkedInvoicesTotal(rows, "none")).toBeNull();
   });
@@ -3028,5 +3007,347 @@ describe("visit report «ملاحظة: يوجد / لا يوجد»", () => {
     expect(reportScore(report)).toMatchObject({ answered: 4, score: 25 });
     expect(itemsMissingNote(report)).toEqual(["mh1"]);
     expect(itemsMissingPhoto(report)).toEqual(["mh1", "mh2"]);
+  });
+});
+
+describe("owner requests of 2026-12-28", () => {
+  const inst = (id = "i1", data = {}) => record(id, "institution", { name: "مؤسسة " + id, status: "نشط", data });
+  const mosque = (id: string, institutionId = "i1") => record(id, "mosque", { name: "مسجد " + id, institutionId });
+  const donor: OpsActor = { ...employee, id: 9, employeeId: "d1", openId: "d" };
+  const donorProfile = record("d1", "employee", {
+    name: "حساب مؤسسة",
+    institutionId: "i1",
+    data: { active: true, scope: "donor" },
+  });
+  const inserted = (writes: any) =>
+    writes.mock.calls.filter((c: any) => c[0] === "insert" && c[1] === opsRecords).map((c: any) => c[2]);
+
+  describe("preventive maintenance plans", () => {
+    const data = {
+      frequency: "ربعي",
+      category: "تكييف",
+      subType: "تنظيف الفلاتر",
+      description: "تنظيف",
+      mosqueIds: ["m1", "m2"],
+      startDate: addDays(today, 10),
+      leadDays: 14,
+    };
+    const plan = (extra: Record<string, any> = {}, status = "نشط") =>
+      record("p1", "plan", { name: "صيانة التكييف", status, data: { ...data, ...extra } });
+    it("computes quarterly and yearly due dates, keeping to short months", () => {
+      expect(planDueDates({ frequency: "ربعي", startDate: "2027-01-31" }, "2027-01-01", "2027-12-31")).toEqual([
+        "2027-01-31", "2027-04-30", "2027-07-31", "2027-10-31",
+      ]);
+      expect(planDueDates({ frequency: "سنوي", startDate: "2027-03-01" }, "2028-01-01", "2029-12-31")).toEqual([
+        "2028-03-01", "2029-03-01",
+      ]);
+      expect(addMonths("2027-01-15", -3)).toBe("2026-10-15");
+      expect(planPeriodLabel("ربعي", "2027-04-01")).toBe("الربع الثاني 2027");
+      expect(checkPlan({ ...data, mosqueIds: [] })).toMatch("مسجد");
+      expect(checkPlan(data)).toBeNull();
+    });
+    it("raises one request per mosque ahead of its date, and never twice", async () => {
+      const rows = [mosque("m1"), mosque("m2"), plan()];
+      const { writes } = fakeDb(admin, rows);
+      expect(await ensurePlanRequests()).toBe(2);
+      const requests = inserted(writes);
+      expect(requests.map((r: any) => r.mosqueId)).toEqual(["m1", "m2"]);
+      expect(requests[0]).toMatchObject({
+        kind: "maintenance",
+        status: "جديد",
+        institutionId: "i1",
+        dueDate: data.startDate,
+        uniqueKey: `plan:p1:m1:${data.startDate}`,
+        data: { planId: "p1", type: "تكييف" },
+      });
+      const again = fakeDb(admin, [
+        ...rows,
+        { ...record("r1", "maintenance"), uniqueKey: `plan:p1:m1:${data.startDate}` },
+      ]);
+      expect(await ensurePlanRequests()).toBe(1);
+      expect(inserted(again.writes)[0].mosqueId).toBe("m2");
+    });
+    it("raises nothing for a paused, deleted or not yet due plan", async () => {
+      for (const p of [
+        plan({}, "موقوف"),
+        { ...plan(), archivedAt: "2026-12-01T00:00:00.000Z" },
+        plan({ startDate: addDays(today, 40) }),
+      ]) {
+        const { writes } = fakeDb(admin, [mosque("m1"), mosque("m2"), p]);
+        expect(await ensurePlanRequests()).toBe(0);
+        expect(writes).not.toHaveBeenCalled();
+      }
+    });
+    it("is managed by the admin only and validated", async () => {
+      const input = { kind: "plan" as const, name: "خطة", status: "نشط", data };
+      fakeDb(admin, [mosque("m1"), mosque("m2")]);
+      expect((await opsRouter.createCaller(ctx(admin)).save(input)).kind).toBe("plan");
+      fakeDb(admin, [mosque("m1"), mosque("m2")]);
+      await expect(
+        opsRouter.createCaller(ctx(admin)).save({ ...input, data: { ...data, frequency: "يومي" } })
+      ).rejects.toThrow("تكرار");
+      const { writes } = fakeDb(employee, [
+        mosque("m1"),
+        record(employee.employeeId!, "employee", { data: { active: true, scope: "all", supervisesAllMosques: true } }),
+      ]);
+      await expect(opsRouter.createCaller(ctx(employee)).save(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(writes).not.toHaveBeenCalled();
+    });
+  });
+
+  it("marks an open request late once per due date, and leaves closed ones alone", async () => {
+    const due = addDays(today, -1);
+    const open = record("r1", "maintenance", { status: "قيد التنفيذ", dueDate: due });
+    const { writes } = fakeDb(admin, [open]);
+    expect(await markLateRequests()).toBe(1);
+    const row = writes.mock.calls.find(c => c[1] === opsRecords)![2];
+    expect(row).toMatchObject({ status: "متأخر", data: { lateMarkedFor: due } });
+    for (const other of [
+      { ...open, status: "مكتمل" },
+      { ...open, status: "ملغي" },
+      { ...open, dueDate: today },
+      { ...open, dueDate: null },
+      { ...open, data: { lateMarkedFor: due } }, // the admin moved it on
+    ]) {
+      const db = fakeDb(admin, [other]);
+      expect(await markLateRequests()).toBe(0);
+      expect(db.writes).not.toHaveBeenCalled();
+    }
+    expect(isLate(record("r", "maintenance", { status: "متأخر", dueDate: null }))).toBe(true);
+    expect(isLate(record("r", "maintenance", { status: "ملغي", dueDate: due }))).toBe(false);
+  });
+
+  describe("development requests of an institution", () => {
+    const input = { title: "مظلات", description: "تظليل الساحة", mosqueId: "m1" };
+    const dev = (id: string, institutionId: string, extra: Partial<OpsRecord> = {}) =>
+      record(id, "development", {
+        institutionId, status: "جديد", createdBy: 9, data: { description: "نص", notes: "داخلي", history: [] }, ...extra,
+      });
+    it("is submitted for the account's own institution and mosques only", async () => {
+      const rows = [donorProfile, inst(), inst("i2"), mosque("m1"), mosque("m2", "i2")];
+      const { writes } = fakeDb(donor, rows);
+      const saved = await opsRouter.createCaller(ctx(donor)).submitDevelopment(input);
+      expect(saved).toMatchObject({ kind: "development", status: "جديد", institutionId: "i1", mosqueId: "m1" });
+      expect(inserted(writes)).toHaveLength(1);
+      const foreign = fakeDb(donor, rows);
+      await expect(
+        opsRouter.createCaller(ctx(donor)).submitDevelopment({ ...input, mosqueId: "m2" })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(foreign.writes).not.toHaveBeenCalled();
+      const worker = record(employee.employeeId!, "employee", { data: { active: true, scope: "mosque", mosqueIds: ["m1"] } });
+      for (const actor of [employee, admin]) {
+        fakeDb(actor, [...rows, worker]);
+        await expect(opsRouter.createCaller(ctx(actor)).submitDevelopment(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+    });
+    it("shows an institution only its own requests, without internal notes", () => {
+      const rows = [donorProfile, inst(), dev("a", "i1"), dev("b", "i2"), dev("c", "i1", { archivedAt: "2026-12-01T00:00:00.000Z" })];
+      const seen = scopeRecords(donor, rows).filter(r => r.kind === "development");
+      expect(seen.map(r => r.id)).toEqual(["a"]);
+      expect(JSON.stringify(seen)).not.toContain("داخلي");
+      const worker = { ...employee };
+      expect(
+        scopeRecords(worker, [...rows, record(worker.employeeId!, "employee", { data: { active: true, scope: "all", supervisesAllMosques: true } })])
+          .some(r => r.kind === "development")
+      ).toBe(false);
+    });
+    it("is answered by the admin with a note; photos only while it is new", async () => {
+      fakeDb(admin, [inst(), dev("a", "i1")]);
+      const saved = await opsRouter.createCaller(ctx(admin)).transition({ id: "a", status: "قيد الدراسة", note: "ندرسه" });
+      expect(saved.data.history.at(-1)).toMatchObject({ status: "قيد الدراسة", note: "ندرسه" });
+      fakeDb(donor, [donorProfile, inst(), dev("a", "i1")]);
+      await expect(
+        opsRouter.createCaller(ctx(donor)).transition({ id: "a", status: "مكتمل", note: "x" })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(() => assertAttachmentWriteAccess(donor, dev("a", "i1"))).not.toThrow();
+      expect(() => assertAttachmentWriteAccess(donor, dev("a", "i1", { status: "معتمد" }))).toThrow();
+      expect(() => assertAttachmentWriteAccess(donor, dev("a", "i1", { createdBy: 5 }))).toThrow();
+    });
+  });
+
+  it("shows a mosque worker only what their own mosque has in stock", async () => {
+    const worker = record(employee.employeeId!, "employee", { data: { active: true, scope: "mosque", mosqueIds: ["m1"] } });
+    const balance = (id: string, mosqueId: string, productId: string, quantity: number, extra = {}) =>
+      record(id, "balance", { mosqueId, data: { productId, quantity }, ...extra });
+    fakeDb(employee, [
+      worker, mosque("m1"), mosque("m2"),
+      ...["p1", "p2", "p3", "p4"].map(id => record(id, "product", { data: { unit: "علبة" } })),
+      balance("b1", "m1", "p1", 4),
+      balance("b2", "m1", "p2", 0),
+      balance("b3", "m2", "p3", 9),
+      balance("b4", "m1", "p4", 5, { archivedAt: "2026-12-01T00:00:00.000Z" }),
+    ]);
+    const stock = await opsRouter.createCaller(ctx(employee)).myStock();
+    expect(stock.items).toEqual([{ productId: "p1", name: "p1", unit: "علبة", quantity: 4 }]);
+  });
+
+  describe("transfers and institution reports", () => {
+    const transfer = {
+      institutionId: "i1", mosqueId: "m1", date: "2026-11-01", amount: 1500.5,
+      vendor: "شركة تبريد", category: "الصيانة", description: "صيانة مكيفات", transfer: true,
+    };
+    const expense = (id: string, extra: Partial<OpsRecord> = {}, amount = 100, data: Record<string, any> = {}) =>
+      record(id, "expense", {
+        status: "مدونة", institutionId: "i1", mosqueId: "m1", date: "2026-11-05",
+        data: { amount, vendor: "مورد أ", category: "الصيانة", ...data }, ...extra,
+      });
+    const log = (text: string) => ({ history: { sourceText: text } });
+    const request = (id: string, status: string, extra: Partial<OpsRecord> = {}) =>
+      record(id, "maintenance", {
+        mosqueId: "m1", date: "2026-11-02", dueDate: null, status, priority: "عالي",
+        createdAt: "2026-11-02T06:00:00.000Z", ...extra,
+      });
+    const rows = [
+      inst(), inst("i2"), mosque("m1"), mosque("m3"), mosque("m2", "i2"), donorProfile,
+      record("f1", "funding", { institutionId: "i1", date: "2026-10-01", data: { type: "إيداع", amount: 1000 } }),
+      expense("e1"),
+      expense("e2", { mosqueId: null }, 50.25, { mosqueIds: ["m1", "m3"], category: "السقيا" }),
+      expense("e3", { status: "بانتظار الفاتورة" }, 999),
+      expense("e4", { institutionId: "i2", mosqueId: "m2" }, 777, { vendor: "مورد سري" }),
+      expense("e5", { date: "2026-10-01" }, 200),
+      expense("e6", { archivedAt: "2026-11-06T00:00:00.000Z" }, 666),
+      expense("e7", { mosqueId: null }, 40, { category: "رواتب ومصروفات تشغيلية" }),
+      request("r1", "مكتمل", {
+        completedAt: "2026-11-03T10:00:00.000Z",
+        data: { category: "تكييف", description: "عطل", images: ["f1", "f2"], completionImages: ["f2"], actualCost: 4321, supplier: "مورد داخلي", requester: "عامل" },
+      }),
+      request("r2", "ملغي"),
+      request("r3", "قيد التنفيذ", { data: { requester: "عبدالعزيز" } }),
+      request("r4", "جديد", { name: "طلب مؤسسة أخرى", mosqueId: "m2" }),
+      request("r5", "مكتمل", { date: "2026-10-20" }),
+      record("w1", "employee", { name: "عامل", data: { active: true, scope: "mosque", mosqueIds: ["m1"] } }),
+    ];
+    const november = { period: "monthly" as const, from: "2026-11-01", to: "2026-11-30", institutionId: "i1" };
+    it("records a transfer at once for the admin, without an invoice; refused to others", async () => {
+      fakeDb(admin, [inst(), mosque("m1")]);
+      const saved = await opsRouter.createCaller(ctx(admin)).saveExpense(transfer);
+      expect(saved).toMatchObject({ status: "مدونة", name: "تحويل — شركة تبريد", data: { transfer: true, amount: 1500.5 } });
+      expect(walletSummary([saved], "i1").spent).toBe(1500.5);
+      const db = fakeDb(employee, [
+        inst(), mosque("m1"),
+        record(employee.employeeId!, "employee", { data: { active: true, scope: "all", supervisesAllMosques: true, finance: true } }),
+      ]);
+      await expect(opsRouter.createCaller(ctx(employee)).saveExpense(transfer)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(db.writes).not.toHaveBeenCalled();
+    });
+    it("splits a shared amount equally between mosques of the institution", async () => {
+      const shared = { ...transfer, mosqueId: null, mosqueIds: ["m1", "m3"], amount: 100.01 };
+      fakeDb(admin, [inst(), mosque("m1"), mosque("m3")]);
+      const saved = await opsRouter.createCaller(ctx(admin)).saveExpense(shared);
+      expect(walletSummary([saved], "i1").byMosque).toEqual([
+        { mosqueId: "m1", amount: 50.01 },
+        { mosqueId: "m3", amount: 50 },
+      ]);
+      const { writes } = fakeDb(admin, [inst(), inst("i2"), mosque("m1"), mosque("m2", "i2")]);
+      await expect(
+        opsRouter.createCaller(ctx(admin)).saveExpense({ ...shared, mosqueIds: ["m1", "m2"] })
+      ).rejects.toThrow("لا يتبع");
+      expect(writes).not.toHaveBeenCalled();
+    });
+    it("computes the monthly figures of one institution only", () => {
+      const report = buildInstitutionReport(rows, { ...november, type: "both" });
+      const f = report.finance!;
+      expect(f).toMatchObject({ total: 190.25, operations: 3, served: 2, remaining: 609.75, operating: 40 });
+      expect(f.tracks.map(x => x.amount)).toEqual([100, 50.25, 0, 0]);
+      expect(f.mosques.map(m => [m.mosque, m.operations, m.total])).toEqual([
+        ["مسجد m1", 2, 125.13],
+        ["مسجد m3", 1, 25.12],
+      ]);
+      const x = report.technical!;
+      expect(x).toMatchObject({ total: 2, done: 1, open: 1, documented: 1, untimed: 0 });
+      expect(x.sla[0]).toMatchObject({ closed: 1, within: 1, after: 0 });
+      expect(x.entries.map(e => e.account).sort()).toEqual(["حساب المسجد", "عبدالعزيز (يعمر)"]);
+      expect(x.requests[0]).toMatchObject({ id: "r1", photo: "f2", title: "تكييف - عطل" });
+      expect(JSON.stringify(report)).not.toMatch(/سري|4321|داخلي|مؤسسة أخرى/);
+      expect(buildInstitutionReport(rows, { ...november, type: "financial" }).technical).toBeNull();
+      expect(buildInstitutionReport(rows, { ...november, type: "technical" }).finance).toBeNull();
+    });
+    it("computes the half-year months, quarters and wallet", () => {
+      const report = buildInstitutionReport(rows, {
+        type: "technical", period: "half", from: "2026-07-01", to: "2026-12-31", institutionId: "i1",
+      });
+      expect(report).toMatchObject({ type: "financial", technical: null });
+      const f = report.finance!;
+      expect(f.months.map(m => m.total)).toEqual([0, 0, 0, 200, 150.25, 0]);
+      expect(f.quarters.map(q => q.total)).toEqual([0, 350.25]);
+      expect(f).toMatchObject({ available: 1000, total: 390.25, remaining: 609.75 });
+    });
+    it("accepts only whole months and calendar halves", () => {
+      expect(reportRange("monthly", "2026-11")).toEqual({ from: "2026-11-01", to: "2026-11-30" });
+      expect(reportRange("half", "2026-07")).toEqual({ from: "2026-07-01", to: "2026-12-31" });
+      for (const [p, s] of [["half", "2026-04"], ["quarter", "2026-01"], ["monthly", "2026-13"], ["monthly", ""]])
+        expect(reportRange(p, s)).toBeNull();
+    });
+    it("measures the response time against the approved targets", () => {
+      // Thursday 2026-11-05 09:00 Riyadh: five working days end on Thursday the 12th.
+      const created = "2026-11-05T06:00:00.000Z";
+      expect(new Date(responseDeadline(created, "عالي")).toISOString()).toBe("2026-11-07T06:00:00.000Z");
+      expect(new Date(responseDeadline(created, "متوسط")).toISOString()).toBe("2026-11-12T06:00:00.000Z");
+      expect(new Date(responseDeadline(created, "منخفض")).toISOString()).toBe("2026-12-05T06:00:00.000Z");
+      // The log text of an imported request: the first «مكتمل», in Riyadh time.
+      const text =
+        "تعديل الحالة: قيد العمل ← مكتمل عبدالعزيز نوفمبر 15, 2026 14:59:15 تعديل الحالة: مكتمل ← قيد العمل عبدالعزيز نوفمبر 15, 2026 14:58:57 تعديل الحالة: مقبول ← مكتمل Reviewable Id: - ← 26 عبدالعزيز نوفمبر 15, 2026 14:56:22 تعديل الحالة: قيد الانتظار ← مقبول مساجد نوفمبر 12, 2026 16:25:04";
+      const imported = request("x", "مكتمل", {
+        priority: "متوسط",
+        data: { ...log(text), importProvenance: { sourceCreatedAt: "2026-11-11T12:36:52.000000Z" } },
+      });
+      expect(firstCompletedAt(imported)).toBe("2026-11-15T11:56:22.000Z");
+      expect(requestClosure(imported)).toBe("within");
+      expect(requestClosure({ ...imported, priority: "عالي" })).toBe("after");
+      expect(requestClosure(request("y", "مكتمل"))).toBe("unknown");
+      const renamed = { history: [{ status: "مكتمل", at: "2026-12-28T00:00:00.000Z", renamed: true }] };
+      expect(requestClosure(request("y", "مكتمل", { data: renamed }))).toBe("unknown");
+      expect(requestClosure(request("z", "متأخر"))).toBe("open");
+    });
+    it("keeps the imported log when a stage is added", () => {
+      const moved = withHistory(log("السجل الأصلي"), { status: "قيد التنفيذ" });
+      expect(moved.sourceHistory).toEqual({ sourceText: "السجل الأصلي" });
+      expect(moved.history).toEqual([{ status: "قيد التنفيذ" }]);
+      expect(withHistory(moved, { status: "مكتمل" })).toMatchObject({
+        sourceHistory: { sourceText: "السجل الأصلي" },
+        history: [{ status: "قيد التنفيذ" }, { status: "مكتمل" }],
+      });
+    });
+    it("gives an institution its own report whatever it asks for; closed to field staff", async () => {
+      const ask = { period: "monthly", start: "2026-11", type: "financial", institutionId: "i2" };
+      fakeDb(donor, rows);
+      expect((await institutionReportPdf(donor, ask)).fileName).toContain("مؤسسة i1");
+      fakeDb(admin, rows);
+      expect((await institutionReportPdf(admin, ask)).fileName).toContain("مؤسسة i2");
+      const executive = record(employee.employeeId!, "employee", { data: { active: true, scope: "executive" } });
+      fakeDb(employee, [...rows, executive]);
+      expect((await institutionReportPdf(employee, ask)).fileName).toContain("مؤسسة i2");
+      const monitor = record(employee.employeeId!, "employee", { data: { active: true, scope: "all", supervisesAllMosques: true, finance: true } });
+      fakeDb(employee, [...rows, monitor]);
+      await expect(institutionReportPdf(employee, ask)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      for (const [bad, message] of [
+        [{ ...ask, institutionId: null }, "المؤسسة"],
+        [{ ...ask, start: "2999-01" }, "لم تبدأ"],
+        [{ ...ask, period: "quarter" }, "الشهر"],
+        [{ ...ask, type: "toString" }, "نوع"],
+      ] as const) {
+        fakeDb(admin, rows);
+        await expect(institutionReportPdf(admin, bad)).rejects.toThrow(message);
+      }
+    });
+    it("renders both templates, with and without artwork and data", async () => {
+      const fs = await import("node:fs");
+      const png = { fileName: "p.png", mimeType: "image/png", bytes: fs.readFileSync("client/public/brand/yaamur-logo.png") };
+      const none = { logo: null, cover: null, photos: new Map(), issuedAt: "2026-12-28" };
+      const art = { ...none, logo: png, cover: png, photos: new Map([["f2", png]]) };
+      const half = { type: "both" as const, period: "half" as const, from: "2026-07-01", to: "2026-12-31", institutionId: "i1" };
+      for (const type of ["financial", "technical", "both"] as const) {
+        const bytes = await renderMonthlyReport({ ...art, report: buildInstitutionReport(rows, { ...november, type }) });
+        expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+      }
+      for (const [render, input] of [
+        [renderMonthlyReport, { ...november, type: "both" as const }],
+        [renderHalfYearReport, half],
+      ] as const) {
+        const empty = buildInstitutionReport([inst(), mosque("m1")], input);
+        expect((await render({ ...none, report: empty })).length).toBeGreaterThan(5000);
+        expect((await render({ ...art, report: buildInstitutionReport(rows, input) })).length).toBeGreaterThan(5000);
+      }
+    });
   });
 });

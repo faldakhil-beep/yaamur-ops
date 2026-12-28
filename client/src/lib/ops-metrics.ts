@@ -38,6 +38,16 @@ export function deriveAlerts(records: OpsRecord[], approver = false): OpsAlert[]
         href: "/maintenance",
         tone: "red",
       });
+    if (approver && r.kind === "development" && r.status === "جديد")
+      result.push({
+        id: r.id,
+        title: "طلب تطويري جديد من مؤسسة",
+        description: `${r.name} · ${records.find(i => i.id === r.institutionId)?.name || "مؤسسة"}`,
+        href: "/development?record=" + r.id,
+        tone: "olive",
+        action: "مراجعة الطلب",
+        first: true,
+      });
     if (r.kind === "balance") {
       const qty = Number(r.data.quantity) || 0;
       const product = records.find(p => p.id === r.data.productId);

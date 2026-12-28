@@ -19,7 +19,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import type { OpsRecord } from "@shared/ops";
+import { MAINTENANCE_CLOSED_STATUSES, type OpsRecord } from "@shared/ops";
 import { useOps } from "@/contexts/OpsContext";
 import { trpc } from "@/lib/trpc";
 import { api } from "@/lib/ops-api";
@@ -50,7 +50,7 @@ export function isContractorAccount(
   return profile?.data.scope === "contractor";
 }
 
-const CLOSED = ["مكتمل", "تمت المراجعة", "مرفوض"];
+const CLOSED = MAINTENANCE_CLOSED_STATUSES;
 const errorText = (e: unknown, fallback: string) =>
   e instanceof Error && e.message ? e.message : fallback;
 
@@ -379,7 +379,7 @@ function ContractorForm({
       <fieldset disabled={sending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         {done && (
           <InfoNotice>
-            {t("بعد الإرسال يصبح الطلب «مكتمل» ويُرفع لمسؤول التشغيل للمراجعة النهائية.")}
+            {t("بعد الإرسال يصبح الطلب «مكتمل» ويصل إلى مسؤول التشغيل.")}
           </InfoNotice>
         )}
         <Field label={t(done ? "وصف العمل المنجز" : "نص التحديث")} required>

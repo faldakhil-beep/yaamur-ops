@@ -22,6 +22,8 @@ export interface ExpenseInput {
   id?: string;
   institutionId?: string | null;
   mosqueId?: string | null;
+  /** Several mosques sharing the amount equally, instead of mosqueId. */
+  mosqueIds?: string[];
   maintenanceId?: string | null;
   date: string;
   amount: number;
@@ -29,6 +31,8 @@ export interface ExpenseInput {
   invoiceNo?: string;
   category: string;
   description?: string;
+  /** An amount already transferred to a provider: recorded at once, no invoice needed. */
+  transfer?: boolean;
 }
 export interface FundingInput {
   id?: string;
@@ -107,6 +111,8 @@ export const api = {
       donor: DonorDashboard | null;
     }>,
   donorDashboard: () => rpc.query("ops.donorDashboard") as Promise<DonorDashboard>,
+  submitDevelopment: (input: { title: string; description: string; mosqueId: string | null }) =>
+    mutation("ops.submitDevelopment", input) as Promise<OpsRecord>,
   assignContractor: (id: string, contractorId: string | null) =>
     mutation("ops.assignContractor", { id, contractorId }) as Promise<OpsRecord>,
   contractorRespond: (input: { id: string; decision: "accept" | "reject"; reason?: string }) =>
@@ -266,6 +272,31 @@ export async function fileObjectUrl(id: string): Promise<string> {
   });
   if (!response.ok) throw new Error("تعذر عرض الصورة");
   return URL.createObjectURL(await response.blob());
+}
+/** Reading only, so a plain GET: works on the executive's view-only account too. */
+export async function downloadInstitutionReport(input: {
+  period: string;
+  start: string;
+  type: string;
+  institutionId?: string;
+}) {
+  const query = new URLSearchParams({ period: input.period, start: input.start, type: input.type });
+  if (input.institutionId) query.set("institutionId", input.institutionId);
+  const response = await fetch("/api/ops/institution-report?" + query, {
+    credentials: "include",
+    headers: sessionHeaders(),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error || "تعذر تجهيز التقرير، حاول مرة أخرى.");
+  }
+  const name = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("Content-Disposition") ?? "");
+  const url = URL.createObjectURL(await response.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name ? decodeURIComponent(name[1]) : "تقرير.pdf";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 export async function downloadFile(id: string, name: string) {
   const response = await fetch("/api/ops/files/" + encodeURIComponent(id), {

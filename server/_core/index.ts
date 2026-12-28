@@ -8,7 +8,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { registerOpsRoutes } from "../ops-tools";
-import { ensureDailyTasks } from "../ops-service";
+import { ensureDailyTasks, ensurePlanRequests, markLateRequests } from "../ops-service";
 import { registerLocalAuthRoutes } from "../local-auth";
 import { sdk } from "./sdk";
 
@@ -64,10 +64,17 @@ async function startServer() {
   // Recurring daily tasks: create today's tasks at start and re-check every 10 minutes
   // (idempotent), so a new day is picked up without a restart.
   if (process.env.DATABASE_URL) {
-    const tick = () =>
-      ensureDailyTasks()
-        .then(n => n && console.log(`Daily tasks created: ${n}`))
-        .catch(error => console.error("Daily tasks failed:", error?.message));
+    const jobs: [string, () => Promise<number>][] = [
+      ["Daily tasks created", ensureDailyTasks],
+      ["Plan requests created", ensurePlanRequests],
+      ["Late requests marked", markLateRequests],
+    ];
+    const tick = async () => {
+      for (const [label, job] of jobs)
+        await job()
+          .then(n => n && console.log(`${label}: ${n}`))
+          .catch(error => console.error(`${label}: failed:`, error?.message));
+    };
     void tick();
     setInterval(tick, 10 * 60 * 1000).unref();
   }

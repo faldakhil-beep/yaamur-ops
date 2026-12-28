@@ -46,6 +46,7 @@ import { COOKIE_NAME } from "../shared/const";
 import { storePrivate, readPrivate } from "./ops-crypto";
 import { renderExport, reportRecords, type ExportImage } from "./ops-export";
 import { renderVisitReportPdf } from "./visit-report-pdf";
+import { institutionReportPdf } from "./institution-report";
 import {
   REPORT_PENDING,
   checkVisitReport,
@@ -263,6 +264,14 @@ async function uploadFile(
   if (!fileName) bad("اسم الملف مطلوب.");
   const mimeType = validateFile(bytes, fileName, input.mimeType),
     id = randomUUID();
+  if (record.kind === "development" && actual.role !== "admin") {
+    if (!mimeType.startsWith("image/")) bad("يُرفق بالطلب التطويري صور فقط.");
+    const attached = await (await opsDb())
+      .select({ id: opsFiles.id })
+      .from(opsFiles)
+      .where(eq(opsFiles.recordId, record.id));
+    if (attached.length >= 10) bad("بحد أقصى 10 صور للطلب.");
+  }
   const key = await storePrivate(bytes, id);
   const db = await opsDb();
   await db.transaction(async tx => {
@@ -1716,6 +1725,35 @@ function httpError(error: unknown) {
   };
 }
 export function registerOpsRoutes(app: Express) {
+  // Reading only, so a GET: the executive director's view-only account may use it too.
+  app.get("/api/ops/institution-report", async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    try {
+      let user;
+      try {
+        user = await sdk.authenticateRequest(req);
+      } catch {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "يلزم تسجيل الدخول لتنزيل التقرير." });
+      }
+      const report = await institutionReportPdf(await admitted(user), {
+        type: String(req.query.type ?? ""),
+        period: String(req.query.period ?? ""),
+        start: String(req.query.start ?? ""),
+        institutionId: req.query.institutionId ? String(req.query.institutionId) : null,
+      });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Length", report.bytes.length);
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="report.pdf"; filename*=UTF-8''${encodeURIComponent(safeName(report.fileName))}`
+      );
+      res.send(report.bytes);
+    } catch (error) {
+      const result = httpError(error);
+      res.status(result.status).json({ error: result.message });
+    }
+  });
   app.get("/api/ops/files/:id", async (req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");

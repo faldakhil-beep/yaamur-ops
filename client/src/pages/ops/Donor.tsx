@@ -6,7 +6,16 @@ import {
   matchesRequest,
   type RequestFilter,
 } from "@/components/ops/MaintenanceFilter";
-import { ChevronDown, ChevronUp, Download, LogOut, RefreshCw } from "lucide-react";
+import {
+  Building2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Files,
+  Lightbulb,
+  LogOut,
+  RefreshCw,
+} from "lucide-react";
 import type { OpsRecord } from "@shared/ops";
 import type { DonorDashboard, DonorRequest } from "@shared/ops-indicators";
 import { useOps } from "@/contexts/OpsContext";
@@ -21,6 +30,8 @@ import {
   num,
 } from "@/components/ops/ui";
 import { MosqueIndicatorsView } from "@/components/ops/Indicators";
+import { InstitutionReportPanel } from "@/components/ops/InstitutionReports";
+import { InstitutionDevelopment } from "@/pages/ops/Development";
 import { ContractView, STATE_TONE } from "@/pages/ops/Contracts";
 import { CONTRACT_STATE_LABEL, contractStatus, type InstitutionContract } from "@shared/contract";
 
@@ -40,7 +51,15 @@ export function isDonorAccount(
 const errorText = (e: unknown) =>
   e instanceof Error && e.message ? e.message : "تعذر تحميل بيانات المتابعة";
 
+type Section = "mosques" | "development" | "reports";
+const SECTIONS: { id: Section; label: string; icon: typeof Building2 }[] = [
+  { id: "mosques", label: "مساجدنا", icon: Building2 },
+  { id: "development", label: "طلب تطويري", icon: Lightbulb },
+  { id: "reports", label: "التقارير", icon: Files },
+];
+
 export function DonorApp() {
+  const [section, setSection] = useState<Section>("mosques");
   const { user, preview, previewDonor, stopPreview } = useOps();
   const [own, setOwn] = useState<DonorDashboard | null>(null);
   const [error, setError] = useState("");
@@ -101,7 +120,7 @@ export function DonorApp() {
         <img src="/brand/yaamur-logo.png" alt="جمعية يُعمِر" />
         <div className="worker-who">
           <strong>{data?.institution.name || user?.name || "متابعة الأداء"}</strong>
-          <small>حساب متابعة أداء · للعرض فقط</small>
+          <small>حساب المؤسسة · متابعة الأداء والتقارير</small>
         </div>
         <button
           className="icon-btn"
@@ -113,6 +132,19 @@ export function DonorApp() {
           <LogOut size={16} />
         </button>
       </header>
+      <nav className="worker-tabs three" aria-label="أقسام الصفحة">
+        {SECTIONS.map(s => (
+          <button
+            key={s.id}
+            className={"worker-tab " + (section === s.id ? "active" : "")}
+            aria-current={section === s.id ? "page" : undefined}
+            onClick={() => setSection(s.id)}
+          >
+            <s.icon size={20} />
+            <span>{s.label}</span>
+          </button>
+        ))}
+      </nav>
       <main className="worker-main donor-main">
         {error ? (
           <InfoNotice tone="amber">
@@ -129,6 +161,10 @@ export function DonorApp() {
           ) : (
             <Spinner label="تحميل مؤشرات المساجد..." />
           )
+        ) : section === "development" ? (
+          <InstitutionDevelopment mosques={data.mosques.map(m => ({ id: m.id, name: m.name }))} />
+        ) : section === "reports" ? (
+          <InstitutionReportPanel />
         ) : (
           <>
             <div className="maint-strip">
