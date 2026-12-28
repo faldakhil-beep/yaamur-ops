@@ -178,7 +178,7 @@ export function DonorApp() {
 }
 
 /** The institution's logo on a light plate; an icon when none was uploaded. */
-function InstitutionLogo({ id }: { id?: string | null }) {
+export function InstitutionLogo({ id }: { id?: string | null }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
     if (!id) return;
@@ -260,12 +260,13 @@ function Overview({ data, go }: { data: DonorDashboard; go: Go }) {
   );
 }
 
-function Kpi({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+export function Kpi({ icon, label, value, note }: { icon: ReactNode; label: string; value: string; note?: string }) {
   return (
     <div className="inst-kpi">
       <i aria-hidden>{icon}</i>
       <b>{value}</b>
       <span>{label}</span>
+      {note && <small>{note}</small>}
     </div>
   );
 }

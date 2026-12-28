@@ -29,7 +29,6 @@ import {
   HardHat,
   FolderOpen,
   Wallet,
-  Eye,
   FileSignature,
   CalendarClock,
   Lightbulb,
@@ -58,6 +57,7 @@ import Home from "@/pages/Home";
 import { isMosqueWorker, MosqueWorkerApp } from "@/pages/ops/MosqueWorker";
 import { AccountSwitcher, PreviewBar } from "@/components/ops/AccountSwitcher";
 import { DonorApp, isDonorAccount } from "@/pages/ops/Donor";
+import { ExecutiveApp } from "@/pages/ops/Executive";
 import { ContractorApp, isContractorAccount } from "@/pages/ops/Contractor";
 const MaintenancePage = lazy(() =>
   import("@/pages/ops/Maintenance").then(m => ({ default: m.MaintenancePage }))
@@ -450,6 +450,8 @@ function AdmissionGate() {
       <PreviewBar />
       {isDonorAccount(records, user) ? (
         <DonorApp />
+      ) : isReadOnlyAccount(user) ? (
+        <ExecutiveApp />
       ) : isContractorAccount(records, user) ? (
         <ContractorApp />
       ) : isMosqueWorker(records, user) ? (
@@ -621,7 +623,7 @@ function Workspace() {
               <div>
                 <strong>{user?.name || "مستخدم التشغيل"}</strong>
                 <small>
-                  {user?.executive ? "المدير التنفيذي" : user?.role === "admin" ? "مسؤول التشغيل" : "مراقب ميداني"}
+                  {user?.role === "admin" ? "مسؤول التشغيل" : "مراقب ميداني"}
                 </small>
               </div>
             </div>
@@ -662,13 +664,6 @@ function Workspace() {
           </div>
         )}
         <main className="page-content">
-          {isReadOnlyAccount(user) && (
-            <div className="exec-banner" role="status">
-              <Eye size={16} aria-hidden="true" />
-              حساب المدير التنفيذي — اطلاع كامل على المنصة دون تعديل. يمكنك التصفح
-              والتصدير فقط.
-            </div>
-          )}
           <Suspense fallback={<Spinner label="تحميل مساحة العمل..." />}>
             <Switch>
               <Route path="/" component={Home} />

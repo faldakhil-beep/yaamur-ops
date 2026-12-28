@@ -1,14 +1,15 @@
 import { Eye, LogOut, UsersRound } from "lucide-react";
 import { useOps } from "@/contexts/OpsContext";
 
-/** Admin-only "view as" selector: previews the platform exactly as an employee sees it (read-only). */
+/** "View as" selector: shows the platform exactly as the chosen account sees it (read-only). */
 export function AccountSwitcher({ compact = false }: { compact?: boolean }) {
-  const { canPreview, preview, previewOptions, startPreview, stopPreview, busy } = useOps();
+  const { canPreview, executivePreview, preview, previewOptions, startPreview, stopPreview, busy } = useOps();
   if (!canPreview) return null;
-  const withAccount = previewOptions.filter(o => o.account);
-  const without = previewOptions.filter(o => !o.account);
+  const inFirst = (o: (typeof previewOptions)[number]) => (executivePreview ? o.institution : !!o.account);
+  const first = previewOptions.filter(inFirst);
+  const second = previewOptions.filter(o => !inFirst(o));
   return (
-    <label className={"account-switcher " + (compact ? "compact" : "")} title="عرض المنصة بحساب موظف (للعرض فقط)">
+    <label className={"account-switcher " + (compact ? "compact" : "")} title="عرض المنصة بحساب آخر (للعرض فقط)">
       <UsersRound size={16} aria-hidden />
       <span className="sr-only">التبديل بين الحسابات</span>
       <select
@@ -19,19 +20,19 @@ export function AccountSwitcher({ compact = false }: { compact?: boolean }) {
           void (id ? startPreview(id) : stopPreview());
         }}
       >
-        <option value="">حسابي (المدير)</option>
-        {withAccount.length > 0 && (
-          <optgroup label="حسابات الدخول">
-            {withAccount.map(o => (
+        <option value="">حسابي</option>
+        {first.length > 0 && (
+          <optgroup label={executivePreview ? "المؤسسات" : "حسابات الدخول"}>
+            {first.map(o => (
               <option key={o.employeeId} value={o.employeeId}>
                 {o.name} · {o.role}
               </option>
             ))}
           </optgroup>
         )}
-        {without.length > 0 && (
-          <optgroup label="موظفون بدون حساب دخول">
-            {without.map(o => (
+        {second.length > 0 && (
+          <optgroup label={executivePreview ? "العمال" : "موظفون بدون حساب دخول"}>
+            {second.map(o => (
               <option key={o.employeeId} value={o.employeeId}>
                 {o.name} · {o.role}
               </option>
@@ -44,14 +45,14 @@ export function AccountSwitcher({ compact = false }: { compact?: boolean }) {
 }
 
 export function PreviewBar() {
-  const { preview, stopPreview } = useOps();
+  const { preview, stopPreview, executivePreview } = useOps();
   if (!preview) return null;
   return (
     <div className="preview-bar" role="status">
       <Eye size={17} aria-hidden />
       <span>
         معاينة <b>للعرض فقط</b>: المنصة كما يراها <b>{preview.name}</b> ({preview.role}
-        {preview.account ? "" : " · بدون حساب دخول"})
+        {preview.account || executivePreview ? "" : " · بدون حساب دخول"})
       </span>
       <AccountSwitcher compact />
       <button className="btn btn-secondary small" onClick={() => void stopPreview()}>

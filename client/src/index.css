@@ -2528,20 +2528,8 @@ input, select, textarea { background-color: #fff; }
 @media (max-width: 720px) {
   .category-bar { grid-template-columns: 100px 1fr 90px; font-size: 12px; }
 }
-/* Executive director account (view-only): banner, and no edit/save/delete buttons.
+/* Executive director account (view-only): no edit/save/delete buttons.
    Export buttons are .btn-secondary and links stay; the server refuses writes regardless. */
-.exec-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 16px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: #eef4f1;
-  border: 1px solid #cfe0d7;
-  color: #1f4d3a;
-  font-size: 14px;
-}
 body.exec-readonly button.btn-primary,
 body.exec-readonly button.btn-danger,
 body.exec-readonly .upload-area,
@@ -2892,4 +2880,57 @@ body.exec-readonly input[type="file"] {
   .inst-chips { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding-inline: 16px; scrollbar-width: none; }
   .inst-chips button { flex: 0 0 auto; }
   .inst-filter .tabs, .inst-filter .search-box { width: 100%; }
+}
+
+/* Executive director's dashboard: the institution shell, wider, with its own figures */
+.exec .inst-bar, .exec .inst-hero, .exec .inst-main { max-width: 1200px; }
+.inst-kpi small { font-size: 13.5px; color: #5a655c; }
+.exec .inst-columns { grid-template-columns: 1.5fr 1fr; align-items: stretch; }
+.exec-legend { display: flex; gap: 18px; font-size: 14px; color: #3f5148; }
+.exec-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.exec-legend i { width: 12px; height: 12px; border-radius: 3px; }
+.exec-chart i.done { background: var(--exec-done); }
+.exec-chart i.open { background: var(--exec-open); }
+.exec { --exec-done: #00805c; --exec-open: #bd7f1e; }
+.exec-bars { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin-top: 12px; }
+.exec-bar { position: relative; display: grid; gap: 6px; padding: 4px 0; border: 0; border-radius: 8px; background: none; color: #3f5148; }
+.exec-bar:hover, .exec-bar:focus-visible { background: #f4f1e4; }
+.exec-bar small { font-size: 13px; }
+.exec-stack { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; height: 210px; padding-top: 26px; border-bottom: 1px solid #cfc6ae; }
+.exec-stack em { font-style: normal; font-size: 13.5px; color: #1d3329; }
+.exec-stack i { display: block; flex: 0 1 auto; width: 26px; max-width: 70%; min-height: 2px; }
+.exec-stack em + i { border-radius: 4px 4px 0 0; }
+.exec-tip { position: absolute; z-index: 2; bottom: calc(100% - 30px); inset-inline-start: 50%; transform: translateX(50%); display: grid; padding: 8px 12px; border-radius: 10px; background: var(--green-deep); color: #fff; font-size: 13.5px; text-align: start; white-space: nowrap; pointer-events: none; }
+.exec-bar:first-child .exec-tip { inset-inline-start: 0; transform: none; }
+.exec-bar:last-child .exec-tip { inset-inline: auto 0; transform: none; }
+.exec-attention li { justify-content: flex-start; align-items: flex-start; }
+.exec-attention svg { flex: 0 0 auto; margin-top: 4px; color: #a8641a; }
+.exec-attention li > :last-child { flex: 1; }
+.exec-row { display: grid; grid-template-columns: 1.2fr 1.4fr 110px 1.6fr; align-items: center; gap: 26px; padding: 14px 0; border-top: 1px solid var(--ivory-line); }
+.exec-row.head { padding: 0 0 10px; border-top: 0; font-size: 14px; color: #5a655c; }
+.exec-row b { color: var(--green-deep); font-size: 16px; }
+.exec-row small { display: block; font-size: 13.5px; color: #5a655c; }
+.exec-row .exec-open b { font-size: 21px; }
+.inst-track.gold i { background: var(--gold); }
+.exec-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 18px; }
+.exec-card { display: grid; justify-items: center; gap: 12px; padding: 24px 20px 20px; background: var(--ivory-card); border: 1px solid var(--ivory-line); border-top: 3px solid var(--gold); border-radius: 14px; text-align: center; }
+.exec-card h2 { font-size: 20px; color: var(--green-deep); }
+.exec-card .inst-logo { border-color: var(--ivory-line); }
+.exec-card dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; margin: 0; padding: 12px 0; border-block: 1px solid var(--ivory-line); }
+.exec-card dt { font-size: 13.5px; color: #5a655c; }
+.exec-card dd { margin: 0; font-size: 23px; color: var(--green-deep); }
+.exec-card .btn { width: 100%; min-height: 46px; justify-content: center; font-size: 15.5px; }
+.exec-view { display: inline-flex; align-items: center; gap: 6px; color: var(--green-deep); font-size: 14.5px; font-weight: 600; white-space: nowrap; }
+@media (max-width: 820px) {
+  .exec .inst-columns { grid-template-columns: minmax(0, 1fr); }
+  .exec-row { grid-template-columns: 1fr auto; gap: 10px 16px; }
+  .exec-row.head { display: none; }
+  .exec-row > :nth-child(1) { order: 1; }
+  .exec-row > :nth-child(3) { order: 2; text-align: center; }
+  .exec-row > :nth-child(3)::after { content: "قيد المتابعة"; display: block; font-size: 13px; color: #5a655c; }
+  .exec-row > :nth-child(2) { order: 3; grid-column: 1 / -1; }
+  .exec-row > :nth-child(4) { order: 4; grid-column: 1 / -1; }
+  .exec-bar small { font-size: 11.5px; }
+  .exec-stack { height: 170px; }
+  .inst-mosque > .exec-view { grid-column: 1; }
 }

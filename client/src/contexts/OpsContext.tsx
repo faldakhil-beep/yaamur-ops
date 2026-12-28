@@ -11,12 +11,14 @@ import type { OpsSnapshot, SaveRecord } from "@shared/ops";
 import { api, setPreviewMode, setReadOnlyAccount, type MyStock } from "@/lib/ops-api";
 import { toast } from "sonner";
 import type { DonorDashboard } from "@shared/ops-indicators";
-/** Who the admin can preview, captured from the admin's own snapshot before previewing. */
+import { executiveMayView } from "@shared/executive-view";
+/** Who can be previewed, captured from the viewer's own snapshot before previewing. */
 export interface PreviewOption {
   employeeId: string;
   name: string;
   account: string | null; // login e-mail, or null when the employee has no login account
   role: string;
+  institution: boolean; // an institution's follow-up account
 }
 interface OpsContextValue {
   snapshot: OpsSnapshot | null;
@@ -36,17 +38,19 @@ interface OpsContextValue {
   }) => Promise<any>;
   remove: (id: string) => Promise<any>;
   run: <T>(fn: () => Promise<T>, message?: string) => Promise<T>;
-  /** Read-only "view as" preview (admin only). */
+  /** Read-only "view as" preview: every account for the admin, institutions and workers for the executive. */
   preview: PreviewOption | null;
   previewStock: MyStock | null;
   previewDonor: DonorDashboard | null;
   previewOptions: PreviewOption[];
   canPreview: boolean;
+  /** The viewer is the executive director, who is not told who has a login. */
+  executivePreview: boolean;
   startPreview: (employeeId: string) => Promise<void>;
   stopPreview: () => Promise<void>;
 }
 const Context = createContext<OpsContextValue | null>(null);
-// Only the previewed employee id is kept (per tab); the server re-checks admin on every call.
+// Only the previewed employee id is kept (per tab); the server re-checks the viewer on every call.
 const PREVIEW_KEY = "yaamur-preview-as";
 function readPreviewKey(): string | null {
   try {
@@ -82,11 +86,13 @@ function optionsFrom(s: OpsSnapshot): PreviewOption[] {
   );
   return s.records
     .filter(r => r.kind === "employee" && !r.archivedAt && r.data.active !== false)
+    .filter(r => s.user.role === "admin" || executiveMayView(r))
     .map(r => ({
       employeeId: r.id,
       name: r.name,
       account: accountOf.get(r.id) ?? null,
       role: roleLabel(r.data),
+      institution: r.data.scope === "donor",
     }))
     .sort(
       (a, b) =>
@@ -103,6 +109,7 @@ export function OpsProvider({ children }: { children: ReactNode }) {
   const [previewDonor, setPreviewDonor] = useState<DonorDashboard | null>(null);
   const [previewOptions, setPreviewOptions] = useState<PreviewOption[]>([]);
   const [canPreview, setCanPreview] = useState(false);
+  const [executivePreview, setExecutivePreview] = useState(false);
   const previewRef = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     const target = previewRef.current;
@@ -117,9 +124,11 @@ export function OpsProvider({ children }: { children: ReactNode }) {
         if (previewRef.current) return;
         setSnapshot(s);
         setReadOnlyAccount(s.user.role !== "admin" && s.user.executive === true);
-        const admin = s.user.role === "admin" && s.user.active;
-        setCanPreview(admin);
-        if (admin) {
+        const executive = s.user.role !== "admin" && s.user.executive === true;
+        const viewer = s.user.active && (s.user.role === "admin" || executive);
+        setCanPreview(viewer);
+        setExecutivePreview(executive);
+        if (viewer) {
           const options = optionsFrom(s);
           setPreviewOptions(options);
           // Resume a preview after a page reload in the same tab.
@@ -223,6 +232,7 @@ export function OpsProvider({ children }: { children: ReactNode }) {
         previewDonor,
         previewOptions,
         canPreview,
+        executivePreview,
         startPreview,
         stopPreview,
       }}

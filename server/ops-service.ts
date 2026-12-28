@@ -1,3 +1,4 @@
+import { executiveMayView } from "../shared/executive-view";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
@@ -2717,7 +2718,8 @@ export async function donorDashboard(user: OpsActor): Promise<DonorDashboard> {
   return donorDashboardFor(db, actual);
 }
 /**
- * Admin-only, read-only "view as" (owner request 2026-12-07): returns exactly what the given
+ * Read-only "view as" (owner request 2026-12-07), for the admin; the executive director may view
+ * institution and mosque worker accounts only (owner request 2026-12-28). Returns exactly what the given
  * employee would see, computed with the same scope functions as their own login. Nothing is
  * written except an audit entry when a preview starts; the admin session is never switched.
  * Employees without a login account are previewed with an actor that matches no real user.
@@ -2733,7 +2735,9 @@ export async function previewAs(
 }> {
   const db = await opsDb();
   const actual = await authenticatedActor(user, db);
-  requireOpsAdmin(actual);
+  const executive =
+    actual.role !== "admin" && isExecutiveProfile(await activeProfileOf(db, actual));
+  if (!executive) requireOpsAdmin(actual);
   const [profileRow] = await db
     .select()
     .from(opsRecords)
@@ -2741,6 +2745,8 @@ export async function previewAs(
     .limit(1);
   if (!profileRow || profileRow.kind !== "employee")
     fail("ملف الموظف غير موجود", "NOT_FOUND");
+  if (executive && !executiveMayView(serializeRecord(profileRow)))
+    fail("عرض الحسابات متاح لحسابات المؤسسات والعمال فقط", "FORBIDDEN");
   const [account] = await db
     .select()
     .from(users)

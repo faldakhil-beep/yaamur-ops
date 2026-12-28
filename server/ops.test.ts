@@ -35,6 +35,7 @@ import {
 import { findAccessibleFile } from "./ops-service";
 import type { OpsActor } from "./ops-service";
 import { requestTitle, shortAddress } from "../shared/donor-view";
+import { executiveOverview } from "../shared/executive-view";
 import {
   LEGACY_MAINTENANCE_STATUS_MAP,
   MAINTENANCE_STAGES,
@@ -2833,6 +2834,58 @@ describe("finance ledger (wallets, invoices, deposits)", () => {
     }
   });
 
+  it("views institution and worker accounts only, writing nothing but the audit entry", async () => {
+    const all = [
+      ...rows(),
+      record("d1", "employee", { institutionId: "i1", data: { active: true, scope: "donor" } }),
+      record("mon", "employee", { data: { active: true, scope: "all" } }),
+      record("con", "employee", { data: { active: true, scope: "contractor" } }),
+      record("off", "employee", { data: { active: false, scope: "mosque", mosqueIds: ["m1"] } }),
+    ];
+    const view = (employeeId: string, start = false) => {
+      const db = fakeDb(exec, all, [], call => (call === 1 ? [exec] : []));
+      return { db, result: opsRouter.createCaller(ctx(exec)).previewAs({ employeeId, start }) };
+    };
+    const donor = await view("d1").result;
+    expect(donor.donor?.institution.id).toBe("i1");
+    expect(donor.snapshot.records.map(r => r.id).sort()).toEqual(["d1", "i1"]);
+    const worker = view("w1", true);
+    expect((await worker.result).snapshot.user).toMatchObject({ employeeId: "w1", role: "user" });
+    expect(worker.db.writes).toHaveBeenCalledTimes(1);
+    expect(worker.db.writes.mock.calls[0][1]).toBe(opsAudit);
+    for (const id of ["mon", "con", "off", "x1"]) {
+      const refused = view(id, true);
+      await expect(refused.result, id).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(refused.db.writes, id).not.toHaveBeenCalled();
+    }
+  });
+  it("sums the dashboard from the records", () => {
+    const base = rows().filter(r => r.kind !== "maintenance");
+    const view = executiveOverview(
+      [
+        ...base,
+        record("d1", "employee", { institutionId: "i1", data: { active: true, scope: "donor" } }),
+        record("q1", "maintenance", { mosqueId: "m1", status: "مكتمل", date: "2026-12-02" }),
+        record("q2", "maintenance", { mosqueId: "m1", status: "جديد", date: "2026-11-01" }),
+        record("q3", "maintenance", { mosqueId: "m1", status: "متأخر", date: "2026-12-20" }),
+        record("q4", "maintenance", { mosqueId: "m1", status: "ملغي", date: "2026-12-20" }),
+        record("k1", "task", { assigneeId: "w1", status: "مكتمل", date: "2026-12-10", dueDate: "2026-12-10" }),
+        record("k2", "task", { assigneeId: "w1", status: "مطلوب", date: "2026-12-30", dueDate: "2026-12-30" }),
+        record("s1", "visit", { mosqueId: "m1", status: "منفذة", date: "2026-12-03", dueDate: null }),
+        record("s2", "visit", { mosqueId: "m1", status: "مجدولة", date: "2026-12-29", dueDate: null }),
+      ],
+      "2026-12-28"
+    );
+    expect(view.requests).toEqual({ total: 3, done: 1, open: 2, late: 1, old: 1, percent: 33 });
+    expect(view.visits).toEqual({ done: 1, total: 1 });
+    expect(view.months.slice(-2)).toEqual([
+      { month: "2026-11", done: 0, open: 1 },
+      { month: "2026-12", done: 1, open: 1 },
+    ]);
+    expect(view.institutions).toHaveLength(1);
+    expect(view.institutions[0]).toMatchObject({ accountId: "d1", mosques: 1, open: 2, remaining: 950, usedPercent: 5 });
+    expect(view.workers).toEqual([{ id: "w1", name: "w1", mosqueName: "m1", done: 1, total: 1, percent: 100 }]);
+  });
   it("loses everything when the profile is deactivated", async () => {
     const off = [record("x1", "employee", { data: { active: false, scope: "executive" } }), ...rows().slice(1)];
     expect(scopeRecords(exec, off).map(r => r.id)).not.toContain("r1");
