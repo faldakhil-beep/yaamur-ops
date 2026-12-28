@@ -13,6 +13,7 @@ import {
   Lightbulb,
   LogOut,
   MapPin,
+  Package,
   RefreshCw,
 } from "lucide-react";
 import type { OpsRecord } from "@shared/ops";
@@ -62,10 +63,11 @@ const day = (value: string | null) =>
       })
     : "";
 
-type Section = "home" | "requests" | "reports" | "development";
+type Section = "home" | "requests" | "stock" | "reports" | "development";
 const SECTIONS: { id: Section; label: string; icon: typeof Building2 }[] = [
   { id: "home", label: "الرئيسية", icon: Home },
   { id: "requests", label: "المساجد", icon: Building2 },
+  { id: "stock", label: "المخزون", icon: Package },
   { id: "reports", label: "التقارير والعقد", icon: Files },
   { id: "development", label: "طلب تطويري", icon: Lightbulb },
 ];
@@ -166,6 +168,8 @@ export function DonorApp() {
             <VisitReports mosques={data.mosques} />
             {data.contract && <Contract contract={data.contract} today={data.today} />}
           </>
+        ) : section === "stock" ? (
+          <Stock mosques={data.mosques} mosqueId={mosqueId} setMosqueId={setMosqueId} />
         ) : section === "requests" ? (
           <Requests data={data} mosqueId={mosqueId} setMosqueId={setMosqueId} />
         ) : (
@@ -336,26 +340,17 @@ function Requests({
   // Only what has something to measure: an empty gauge tells the institution nothing.
   const meters = ind
     ? [
-        { label: "توفر المواد في المخزون", r: ind.stock, note: `${num(ind.stock.measured)} صنف محسوب` },
         { label: "إنجاز مهام العامل", r: ind.tasks, note: `${num(ind.tasks.done)} من ${num(ind.tasks.total)} مهمة هذا الشهر` },
         { label: "أعمال النظافة", r: ind.cleaning, note: `${num(ind.cleaning.done)} من ${num(ind.cleaning.total)} مهمة هذا الشهر` },
       ].filter(x => x.r.percent !== null)
     : [];
   return (
     <>
-      <div className="inst-chips" role="group" aria-label="اختيار المسجد">
-        {[{ id: "", name: "كل المساجد" }, ...data.mosques].map(m => (
-          <button
-            key={m.id}
-            type="button"
-            aria-pressed={(mosque?.id ?? "") === m.id}
-            className={(mosque?.id ?? "") === m.id ? "active" : ""}
-            onClick={() => setMosqueId(m.id)}
-          >
-            {m.name}
-          </button>
-        ))}
-      </div>
+      <MosqueChips
+        mosques={[{ id: "", name: "كل المساجد" }, ...data.mosques]}
+        value={mosque?.id ?? ""}
+        onChange={setMosqueId}
+      />
       {meters.length > 0 && (
         <div className="meter-grid">
           {meters.map(x => (
@@ -399,6 +394,76 @@ function Requests({
         />
       </Panel>
       {mosque && <VisitReports mosques={[mosque]} />}
+    </>
+  );
+}
+
+function MosqueChips({
+  mosques,
+  value,
+  onChange,
+}: {
+  mosques: { id: string; name: string }[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <div className="inst-chips" role="group" aria-label="اختيار المسجد">
+      {mosques.map(m => (
+        <button
+          key={m.id}
+          type="button"
+          aria-pressed={value === m.id}
+          className={value === m.id ? "active" : ""}
+          onClick={() => onChange(m.id)}
+        >
+          {m.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** One mosque's stock at a time: product and quantity only. */
+function Stock({
+  mosques,
+  mosqueId,
+  setMosqueId,
+}: {
+  mosques: DonorMosque[];
+  mosqueId: string;
+  setMosqueId: (id: string) => void;
+}) {
+  const mosque = mosques.find(m => m.id === mosqueId) ?? mosques[0];
+  if (!mosque) return <InfoNotice>لا توجد مساجد مسجلة لهذه المؤسسة بعد.</InfoNotice>;
+  const items = mosque.stock ?? [];
+  return (
+    <>
+      <MosqueChips mosques={mosques} value={mosque.id} onChange={setMosqueId} />
+      <Panel title={`مخزون ${mosque.name}`}>
+        {items.length ? (
+          <table className="inst-table">
+            <thead>
+              <tr>
+                <th scope="col">المنتج</th>
+                <th scope="col">الكمية</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((x, i) => (
+                <tr key={i}>
+                  <td>{x.name}</td>
+                  <td>
+                    <b>{num(x.quantity)}</b> {x.unit}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="muted">لا توجد كميات مسجلة في مخزون هذا المسجد حاليًا.</p>
+        )}
+      </Panel>
     </>
   );
 }

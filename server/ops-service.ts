@@ -2133,31 +2133,9 @@ async function myMosqueStockIn(db: Executor, actual: OpsActor): Promise<MyStock>
   const productName = new Map(
     rows.filter(r => r.kind === "product").map(r => [r.id, r.name])
   );
-  const products = new Map(
-    rows.filter(r => r.kind === "product" && !r.archivedAt).map(r => [r.id, r])
-  );
-  // Owner request 2026-12-28: only what this mosque actually has in stock, never the catalogue.
-  const available = rows.filter(
-    r =>
-      r.kind === "balance" &&
-      !r.archivedAt &&
-      r.mosqueId === mosque.id &&
-      products.has(r.data.productId) &&
-      Number(r.data.quantity) > 0
-  );
   return {
     mosque: { id: mosque.id, name: mosque.name },
-    items: available
-      .map(b => {
-        const product = products.get(b.data.productId)!;
-        return {
-          productId: product.id,
-          name: product.name,
-          unit: String(product.data.unit ?? ""),
-          quantity: Number(b.data.quantity),
-        };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name, "ar")),
+    items: availableStock(rows, mosque.id),
     // Only withdrawals at this mosque; no supplier, rate or amount fields leave the server.
     recent: rows
       .filter(
@@ -2178,6 +2156,31 @@ async function myMosqueStockIn(db: Executor, actual: OpsActor): Promise<MyStock>
         actorName: r.data.actorName ?? null,
       })),
   };
+}
+/** Owner request 2026-12-28: only what the mosque actually has in stock, never the catalogue. */
+function availableStock(rows: OpsRecord[], mosqueId: string) {
+  const products = new Map(
+    rows.filter(r => r.kind === "product" && !r.archivedAt).map(r => [r.id, r])
+  );
+  return rows
+    .filter(
+      r =>
+        r.kind === "balance" &&
+        !r.archivedAt &&
+        r.mosqueId === mosqueId &&
+        products.has(r.data.productId) &&
+        Number(r.data.quantity) > 0
+    )
+    .map(b => {
+      const product = products.get(b.data.productId)!;
+      return {
+        productId: product.id,
+        name: product.name,
+        unit: String(product.data.unit ?? ""),
+        quantity: Number(b.data.quantity),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, "ar"));
 }
 /**
  * Donor performance account (owner request 2026-12-07): read-only indicators for the
@@ -2299,6 +2302,7 @@ async function donorDashboardFor(db: Executor, actual: OpsActor): Promise<DonorD
         name: m.name,
         address: typeof m.data.address === "string" ? m.data.address : null,
         indicators: mosqueIndicators(records, m.id, today),
+        stock: availableStock(records, m.id).map(({ name, quantity, unit }) => ({ name, quantity, unit })),
         openRequests: requests
           .filter(r => !done.includes(r.status))
           .sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")))

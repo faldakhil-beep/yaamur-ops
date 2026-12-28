@@ -770,8 +770,11 @@ describe("employee scopes and IDOR", () => {
       }),
       record("r-done", "maintenance", { mosqueId: "a1", status: "مكتمل", completedAt: today }),
       record("r-b", "maintenance", { mosqueId: "b1", status: "جديد" }),
-      record("p1", "product", { data: { maxStock: 10 } }),
-      record("bal", "balance", { mosqueId: "a1", data: { productId: "p1", quantity: 5 } }),
+      record("p1", "product", { data: { maxStock: 10, unit: "شدة", rate: 999, supplier: "secret" } }),
+      record("p2", "product", { data: { unit: "علبة" } }),
+      record("bal", "balance", { mosqueId: "a1", data: { productId: "p1", quantity: 5, notes: "داخلي" } }),
+      record("bal-empty", "balance", { mosqueId: "a1", data: { productId: "p2", quantity: 0 } }),
+      record("bal-b", "balance", { mosqueId: "b1", data: { productId: "p2", quantity: 7 } }),
       record("rep", "report"),
     ];
     // The snapshot holds only the donor's own profile and institution.
@@ -782,7 +785,8 @@ describe("employee scopes and IDOR", () => {
     expect(dash.mosques.map(m => m.id)).toEqual(["a1"]);
     const [a1] = dash.mosques;
     expect(a1.indicators.tasks).toMatchObject({ done: 1, total: 2 });
-    expect(a1.indicators.stock.percent).toBe(50);
+    // In stock at this mosque only: product and quantity, nothing else.
+    expect(a1.stock).toEqual([{ name: "p1", quantity: 5, unit: "شدة" }]);
     expect(a1.indicators.maintenance).toMatchObject({ total: 2, open: 1, done: 1 });
     expect(a1.openRequests).toEqual([
       { id: "r-open", name: "r-open", status: "جديد", priority: "عادي", date: today, completedAt: null },

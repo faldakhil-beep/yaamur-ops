@@ -66,6 +66,8 @@ export interface DonorMosque {
   indicators: MosqueIndicators;
   openRequests: DonorRequest[];
   recentDone: DonorRequest[];
+  /** What the mosque has in stock: product and quantity only (owner request 2026-12-28). */
+  stock: { name: string; quantity: number; unit: string }[];
   /** Visit reports the admin approved and published to the institution, newest first. */
   reports: DonorReport[];
 }
