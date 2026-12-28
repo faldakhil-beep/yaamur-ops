@@ -15,6 +15,7 @@ import {
   hasFinancePermission,
   linkedInvoicesTotal,
   toHalalas,
+  unequalShares,
 } from "../shared/finance";
 import { isExecutiveProfile, todayRiyadh, type OpsRecord } from "../shared/ops";
 import {
@@ -218,7 +219,7 @@ export async function saveExpense(user: OpsActor, input: ExpenseInput): Promise<
         fail("طلب الصيانة المرتبط لا يتبع المسجد المحدد");
     }
 
-    const data = {
+    const data: Record<string, any> = {
       ...(before?.data ?? {}),
       amount,
       vendor,
@@ -235,6 +236,8 @@ export async function saveExpense(user: OpsActor, input: ExpenseInput): Promise<
           }
         : {}),
     };
+    // An edit that changes the amount or the mosques goes back to an equal split.
+    if (data.shares && !unequalShares(data)) delete data.shares;
     const name = `${transfer ? "تحويل" : "فاتورة"} — ${vendor}${invoiceNo ? ` (${invoiceNo})` : ""}`;
     const after: OpsRecord = before
       ? { ...before, name, date, institutionId, mosqueId, data }

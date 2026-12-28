@@ -3244,6 +3244,21 @@ describe("owner requests of 2026-12-28", () => {
       ).rejects.toThrow("لا يتبع");
       expect(writes).not.toHaveBeenCalled();
     });
+    it("keeps recorded unequal shares until the amount or the mosques change", async () => {
+      const shares = [{ mosqueId: "m1", amount: 70 }, { mosqueId: "m3", amount: 30 }];
+      const entry = expense("e9", { mosqueId: null }, 100, { mosqueIds: ["m1", "m3"], shares });
+      const byMosque = (r: OpsRecord) => walletSummary([r], "i1").byMosque.map(m => m.amount);
+      expect(byMosque(entry)).toEqual([70, 30]);
+      expect(byMosque(expense("e9", { mosqueId: null }, 90, { mosqueIds: ["m1", "m3"], shares }))).toEqual([45, 45]);
+      const edit = { ...transfer, id: "e9", mosqueId: null, mosqueIds: ["m1", "m3"] };
+      fakeDb(admin, [inst(), mosque("m1"), mosque("m3"), entry]);
+      const kept = await opsRouter.createCaller(ctx(admin)).saveExpense({ ...edit, amount: 100 });
+      expect(byMosque(kept)).toEqual([70, 30]);
+      fakeDb(admin, [inst(), mosque("m1"), mosque("m3"), entry]);
+      const changed = await opsRouter.createCaller(ctx(admin)).saveExpense({ ...edit, amount: 120 });
+      expect(changed.data.shares).toBeUndefined();
+      expect(byMosque(changed)).toEqual([60, 60]);
+    });
     it("computes the monthly figures of one institution only", () => {
       const report = buildInstitutionReport(rows, { ...november, type: "both" });
       const f = report.finance!;

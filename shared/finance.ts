@@ -81,12 +81,28 @@ export function equalShares(halalas: number, mosqueIds: string[]) {
   const extra = halalas - base * mosqueIds.length;
   return mosqueIds.map((mosqueId, i) => ({ mosqueId, halalas: base + (i < extra ? 1 : 0) }));
 }
+/**
+ * The recorded part of each mosque (data.shares, riyals) when it was not an equal split.
+ * Ignored unless it covers exactly the entry's mosques and adds up to its amount.
+ */
+export function unequalShares(data: Record<string, any> | undefined) {
+  const ids: string[] = Array.isArray(data?.mosqueIds) ? data.mosqueIds : [];
+  if (ids.length < 2 || !Array.isArray(data?.shares) || data.shares.length !== ids.length) return null;
+  const parts = ids.map(mosqueId => ({
+    mosqueId,
+    halalas: toHalalas(data.shares.find((s: any) => s?.mosqueId === mosqueId)?.amount) ?? -1,
+  }));
+  return parts.every(p => p.halalas >= 0) &&
+    parts.reduce((s, p) => s + p.halalas, 0) === toHalalas(data.amount)
+    ? parts
+    : null;
+}
 /** What each mosque bears of an expense: one mosque, several (data.mosqueIds), or none. */
 export function expenseShares(r: OpsRecord): { mosqueId: string | null; halalas: number }[] {
   const halalas = toHalalas(r.data?.amount) ?? 0;
   const ids: string[] = Array.isArray(r.data?.mosqueIds) ? r.data.mosqueIds : [];
   return !r.mosqueId && ids.length > 1
-    ? equalShares(halalas, ids)
+    ? (unequalShares(r.data) ?? equalShares(halalas, ids))
     : [{ mosqueId: r.mosqueId, halalas }];
 }
 

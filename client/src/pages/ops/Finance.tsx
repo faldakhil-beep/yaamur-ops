@@ -37,6 +37,8 @@ import {
   EXPENSE_RECORDED,
   FUNDING_TYPES,
   checkAmount,
+  expenseShares,
+  unequalShares,
   hasFinancePermission,
   walletSummary,
   walletUsage,
@@ -309,7 +311,7 @@ export function FinancePage() {
               label: "المسجد",
               render: r =>
                 r.data.mosqueIds?.length
-                  ? `${r.data.mosqueIds.length} مساجد بالتساوي`
+                  ? `${r.data.mosqueIds.length} مساجد${unequalShares(r.data) ? "" : " بالتساوي"}`
                   : names.get(r.mosqueId || "") || "—",
             },
             {
@@ -558,7 +560,11 @@ function ExpenseForm({
         </div>
         {shared && (
           <div className="field">
-            <span>يوزَّع المبلغ بالتساوي على</span>
+            <span>
+              {record && unequalShares({ ...record.data, mosqueIds: shared, amount: Number(amount) })
+                ? "موزَّع بحصص مسجلة لكل مسجد؛ تغيير المبلغ أو المساجد يعيد توزيعه بالتساوي على"
+                : "يوزَّع المبلغ بالتساوي على"}
+            </span>
             <div className="plan-mosques">
               {mosques.map(m => (
                 <label key={m.id}>
@@ -738,7 +744,9 @@ function EntryDetail({
           <small>المسجد</small>
           <b>
             {record.data.mosqueIds?.length
-              ? record.data.mosqueIds.map((id: string) => names.get(id) || "—").join("، ")
+              ? expenseShares(record)
+                  .map(s => `${names.get(s.mosqueId || "") || "—"} (${sar(s.halalas / 100)})`)
+                  .join("، ")
               : names.get(record.mosqueId || "") || "—"}
           </b>
         </div>
