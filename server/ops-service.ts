@@ -2336,7 +2336,17 @@ async function donorDashboardFor(db: Executor, actual: OpsActor): Promise<DonorD
     const { notes: _notes, ...shared } = stored as InstitutionContract;
     contract = shared;
   }
-  return { institution: { id: institution.id, name: institution.name }, today, mosques, contract };
+  const logo = institution.data.logoFileId;
+  return {
+    institution: {
+      id: institution.id,
+      name: institution.name,
+      logoFileId: typeof logo === "string" ? logo : null,
+    },
+    today,
+    mosques,
+    contract,
+  };
 }
 /** The actor's own active employee profile, or null (inactive, archived or missing). */
 export async function activeProfileOf(db: Executor, actual: OpsActor): Promise<OpsRecord | null> {
@@ -3652,7 +3662,7 @@ export async function findAccessibleFile(
     .limit(1);
   if (!file) fail("المرفق غير موجود أو خارج صلاحيتك", "NOT_FOUND");
   if (await isPublishedReportForDonor(db, actual, file)) return file;
-  if (await isOwnContractForDonor(db, actual, file)) return file;
+  if (await isOwnInstitutionFileForDonor(db, actual, file)) return file;
   const record = await assertAccessible(actual, file.recordId, db);
   if (record.kind === "institution" && !(await seesAdminFiles(db, actual)))
     fail("هذا المرفق إداري ولا يحق لك تنزيله", "NOT_FOUND");
@@ -3665,13 +3675,13 @@ export async function findAccessibleFile(
     fail("هذا المرفق إداري ولا يحق لك تنزيله", "NOT_FOUND");
   return file;
 }
-/** A donor account may download its own institution's contract file, and no other institution file. */
-async function isOwnContractForDonor(
+/** A donor account may read its own institution's contract file and logo, and no other institution file. */
+async function isOwnInstitutionFileForDonor(
   db: Executor,
   actual: OpsActor,
   file: typeof opsFiles.$inferSelect
 ): Promise<boolean> {
-  if (actual.role === "admin" || file.mimeType !== "application/pdf") return false;
+  if (actual.role === "admin") return false;
   const profile = await activeProfileOf(db, actual);
   if (!profile || employeeScopeOf(profile) !== "donor" || !profile.institutionId) return false;
   if (file.recordId !== profile.institutionId) return false;
@@ -3681,9 +3691,10 @@ async function isOwnContractForDonor(
     .where(eq(opsRecords.id, profile.institutionId))
     .limit(1);
   const inst = row ? serializeRecord(row) : null;
-  return (
-    !!inst && inst.kind === "institution" && !inst.archivedAt && inst.data.contract?.fileId === file.id
-  );
+  if (!inst || inst.kind !== "institution" || inst.archivedAt) return false;
+  return file.mimeType === "application/pdf"
+    ? inst.data.contract?.fileId === file.id
+    : file.mimeType.startsWith("image/") && inst.data.logoFileId === file.id;
 }
 /**
  * A donor account may download only the PDF of a visit report the admin approved and published,

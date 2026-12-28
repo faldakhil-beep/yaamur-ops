@@ -32,7 +32,9 @@ import {
   validateVisitTaskCompletion,
   validateMaintenanceTransition,
 } from "./ops-service";
+import { findAccessibleFile } from "./ops-service";
 import type { OpsActor } from "./ops-service";
+import { requestTitle, shortAddress } from "../shared/donor-view";
 import {
   LEGACY_MAINTENANCE_STATUS_MAP,
   MAINTENANCE_STAGES,
@@ -775,7 +777,7 @@ describe("employee scopes and IDOR", () => {
     expect(scopeRecords(donorUser, rows).map(r => r.id).sort()).toEqual(["d1", "inst-a"]);
     fakeDb(donorUser, rows);
     const dash = await opsRouter.createCaller(ctx(donorUser)).donorDashboard();
-    expect(dash.institution).toEqual({ id: "inst-a", name: "inst-a" });
+    expect(dash.institution).toEqual({ id: "inst-a", name: "inst-a", logoFileId: null });
     expect(dash.mosques.map(m => m.id)).toEqual(["a1"]);
     const [a1] = dash.mosques;
     expect(a1.indicators.tasks).toMatchObject({ done: 1, total: 2 });
@@ -2921,6 +2923,43 @@ describe("institution contracts", () => {
     const dash = await opsRouter.createCaller(ctx(donorUser)).donorDashboard();
     expect(dash.contract).toMatchObject({ title: "عقد تشغيل", fileId: "secret-file", totalValue: 1000 });
     expect(JSON.stringify(dash)).not.toMatch(/ملاحظة داخلية|عقد مؤسسة أخرى/);
+  });
+  it("opens only the institution's own logo and contract, never its other files", async () => {
+    const donorUser = { ...employee, id: 9, employeeId: "d1", openId: "d" };
+    const rows = [
+      record("d1", "employee", { institutionId: "inst-a", data: { active: true, scope: "donor" } }),
+      record("inst-a", "institution", { data: { contract, logoFileId: "logo-a", coverFileId: "cover-a" } }),
+      record("inst-b", "institution", { data: { logoFileId: "logo-b" } }),
+    ];
+    const open = (id: string, recordId: string, mimeType: string) => {
+      fakeDb(donorUser, rows, [], undefined, undefined, [{ id, recordId, mimeType, createdBy: 1 }]);
+      return findAccessibleFile(donorUser, id);
+    };
+    await expect(open("logo-a", "inst-a", "image/png")).resolves.toMatchObject({ id: "logo-a" });
+    await expect(open("secret-file", "inst-a", "application/pdf")).resolves.toMatchObject({ id: "secret-file" });
+    await expect(open("cover-a", "inst-a", "image/png")).rejects.toThrow();
+    await expect(open("other-pdf", "inst-a", "application/pdf")).rejects.toThrow();
+    await expect(open("logo-b", "inst-b", "image/png")).rejects.toThrow();
+    fakeDb(donorUser, rows);
+    const dash = await opsRouter.createCaller(ctx(donorUser)).donorDashboard();
+    expect(dash.institution.logoFileId).toBe("logo-a");
+  });
+  it("words request names and addresses for the institution's page", () => {
+    expect(requestTitle("طلب صيانة 26179 — تغير كهرباء / تغيير سبوت لايت [نجفة ]")).toEqual({
+      title: "تغيير سبوت لايت (نجفة)",
+      category: "كهرباء",
+      number: "26179",
+    });
+    expect(requestTitle("كهرباء وإنارة — إنارة لا تعمل")).toEqual({
+      title: "إنارة لا تعمل",
+      category: "كهرباء وإنارة",
+      number: null,
+    });
+    expect(requestTitle("تسرب")).toEqual({ title: "تسرب", category: null, number: null });
+    expect(shortAddress("EDSC3728، 3728 10أ، 7448، حي طيبة، الدمام 32273، السعودية, الدمام, 32273, السعودية")).toBe(
+      "حي طيبة، الدمام"
+    );
+    expect(shortAddress(null)).toBeNull();
   });
 });
 describe("visit report two-step approval", () => {

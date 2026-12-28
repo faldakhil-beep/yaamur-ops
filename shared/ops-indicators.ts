@@ -78,7 +78,7 @@ export interface DonorReport {
   pdfFileId: string;
 }
 export interface DonorDashboard {
-  institution: { id: string; name: string };
+  institution: { id: string; name: string; logoFileId: string | null };
   /** The institution's own contract with the association, without the admin's internal notes. */
   contract?: import("./contract").InstitutionContract | null;
   today: string;

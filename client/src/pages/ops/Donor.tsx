@@ -1,43 +1,43 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  EMPTY_FILTER,
-  MaintenanceFilterBar,
-  activeFilterCount,
-  matchesRequest,
-  type RequestFilter,
-} from "@/components/ops/MaintenanceFilter";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Building2,
+  CalendarCheck,
+  CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronUp,
+  Clock3,
   Download,
   Files,
+  Home,
   Lightbulb,
   LogOut,
+  MapPin,
   RefreshCw,
 } from "lucide-react";
 import type { OpsRecord } from "@shared/ops";
-import type { DonorDashboard, DonorRequest } from "@shared/ops-indicators";
+import type { DonorDashboard, DonorMosque, DonorReport, DonorRequest } from "@shared/ops-indicators";
+import { requestTitle, shortAddress } from "@shared/donor-view";
 import { useOps } from "@/contexts/OpsContext";
 import { trpc } from "@/lib/trpc";
-import { api, downloadFile } from "@/lib/ops-api";
+import { api, downloadFile, fileObjectUrl } from "@/lib/ops-api";
 import {
   InfoNotice,
   Panel,
+  SearchBox,
   Spinner,
   StatusBadge,
-  formatDate,
   num,
 } from "@/components/ops/ui";
-import { MosqueIndicatorsView } from "@/components/ops/Indicators";
+import { Meter } from "@/components/ops/Indicators";
 import { InstitutionReportPanel } from "@/components/ops/InstitutionReports";
 import { InstitutionDevelopment } from "@/pages/ops/Development";
 import { ContractView, STATE_TONE } from "@/pages/ops/Contracts";
 import { CONTRACT_STATE_LABEL, contractStatus, type InstitutionContract } from "@shared/contract";
 
 /**
- * Read-only performance page for a donor institution's account (scope "donor"): the
- * indicators of its own mosques only. Every figure is computed on the server.
+ * The page of an institution's account (scope "donor"): its own mosques only, in the
+ * association's identity with the institution's logo. Every figure is computed on the server.
  */
 export function isDonorAccount(
   records: OpsRecord[],
@@ -51,15 +51,33 @@ export function isDonorAccount(
 const errorText = (e: unknown) =>
   e instanceof Error && e.message ? e.message : "تعذر تحميل بيانات المتابعة";
 
-type Section = "mosques" | "development" | "reports";
+/** Dates in the same digits as every other figure on this page. */
+const day = (value: string | null) =>
+  value
+    ? new Date(value).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "Asia/Riyadh",
+      })
+    : "";
+
+type Section = "home" | "requests" | "reports" | "development";
 const SECTIONS: { id: Section; label: string; icon: typeof Building2 }[] = [
-  { id: "mosques", label: "مساجدنا", icon: Building2 },
+  { id: "home", label: "الرئيسية", icon: Home },
+  { id: "requests", label: "المساجد", icon: Building2 },
+  { id: "reports", label: "التقارير والعقد", icon: Files },
   { id: "development", label: "طلب تطويري", icon: Lightbulb },
-  { id: "reports", label: "التقارير", icon: Files },
 ];
+type Go = (section: Section, mosqueId?: string) => void;
+type Row = DonorRequest & { mosqueId: string; mosqueName: string };
+const rowsOf = (mosques: DonorMosque[], pick: (m: DonorMosque) => DonorRequest[]): Row[] =>
+  mosques.flatMap(m => pick(m).map(r => ({ ...r, mosqueId: m.id, mosqueName: m.name })));
+const newest = (a: string | null, b: string | null) => String(b ?? "").localeCompare(String(a ?? ""));
 
 export function DonorApp() {
-  const [section, setSection] = useState<Section>("mosques");
+  const [section, setSection] = useState<Section>("home");
+  const [mosqueId, setMosqueId] = useState("");
   const { user, preview, previewDonor, stopPreview } = useOps();
   const [own, setOwn] = useState<DonorDashboard | null>(null);
   const [error, setError] = useState("");
@@ -81,178 +99,426 @@ export function DonorApp() {
     return () => clearInterval(timer);
   }, [load]);
   const data = preview ? previewDonor : own;
-  const [rf, setRf] = useState<RequestFilter>(EMPTY_FILTER);
-  // The donor's requests across all its mosques, shaped for the shared filter.
-  const all = useMemo(
-    () =>
-      (data?.mosques ?? []).flatMap(m =>
-        [...m.openRequests, ...m.recentDone].map(
-          r =>
-            ({
-              ...r,
-              kind: "maintenance",
-              mosqueId: m.id,
-              institutionId: null,
-              assigneeId: null,
-              dueDate: null,
-              data: {},
-              createdAt: r.date ?? "",
-              mosqueName: m.name,
-            }) as unknown as OpsRecord & { mosqueName: string }
-        )
-      ),
-    [data]
-  );
-  const mosqueName = (id: string | null) => data?.mosques.find(m => m.id === id)?.name ?? "";
-  const filtering = activeFilterCount(rf) > 0;
-  const results = filtering ? all.filter(r => matchesRequest(r, rf, mosqueName)) : [];
-  const totals = data?.mosques.reduce(
-    (t, m) => ({
-      total: t.total + m.indicators.maintenance.total,
-      open: t.open + m.indicators.maintenance.open,
-      done: t.done + m.indicators.maintenance.done,
-    }),
-    { total: 0, open: 0, done: 0 }
-  );
+  const go: Go = (next, mosque = "") => {
+    setSection(next);
+    setMosqueId(mosque);
+    window.scrollTo({ top: 0 });
+  };
+  const exitLabel = preview ? "إنهاء المعاينة" : "تسجيل الخروج";
   return (
-    <div className="worker-shell">
-      <header className="worker-top">
-        <img src="/brand/yaamur-logo.png" alt="جمعية يُعمِر" />
-        <div className="worker-who">
-          <strong>{data?.institution.name || user?.name || "متابعة الأداء"}</strong>
-          <small>حساب المؤسسة · متابعة الأداء والتقارير</small>
-        </div>
-        <button
-          className="icon-btn"
-          aria-label={preview ? "إنهاء المعاينة" : "تسجيل الخروج"}
-          title={preview ? "إنهاء المعاينة" : "تسجيل الخروج"}
-          disabled={logout.isPending}
-          onClick={() => (preview ? void stopPreview() : logout.mutate())}
-        >
-          <LogOut size={16} />
-        </button>
-      </header>
-      <nav className="worker-tabs three" aria-label="أقسام الصفحة">
-        {SECTIONS.map(s => (
+    <div className="inst-shell">
+      <header className="inst-header">
+        <div className="inst-bar">
+          <img src="/brand/yaamur-logo-light.png" alt="جمعية يعمر للعناية بالمساجد" />
+          <nav className="inst-nav" aria-label="أقسام الصفحة">
+            {SECTIONS.map(s => (
+              <button
+                key={s.id}
+                type="button"
+                className={section === s.id ? "active" : ""}
+                aria-current={section === s.id ? "page" : undefined}
+                onClick={() => go(s.id)}
+              >
+                <s.icon size={19} aria-hidden />
+                <span>{s.label}</span>
+              </button>
+            ))}
+          </nav>
           <button
-            key={s.id}
-            className={"worker-tab " + (section === s.id ? "active" : "")}
-            aria-current={section === s.id ? "page" : undefined}
-            onClick={() => setSection(s.id)}
+            type="button"
+            className="inst-exit"
+            aria-label={exitLabel}
+            title={exitLabel}
+            disabled={logout.isPending}
+            onClick={() => (preview ? void stopPreview() : logout.mutate())}
           >
-            <s.icon size={20} />
-            <span>{s.label}</span>
+            <LogOut size={17} aria-hidden /> <span>{preview ? "إنهاء المعاينة" : "خروج"}</span>
           </button>
-        ))}
-      </nav>
-      <main className="worker-main donor-main">
-        {error ? (
+        </div>
+        <div className={"inst-hero" + (section === "home" ? "" : " small")}>
+          <InstitutionLogo key={data?.institution.logoFileId ?? "none"} id={data?.institution.logoFileId} />
+          <div>
+            <h1>{data?.institution.name || user?.name || "حساب المؤسسة"}</h1>
+            {section === "home" && <p>صيانة مساجدكم وتقاريرها في مكان واحد</p>}
+          </div>
+        </div>
+      </header>
+      <main className="inst-main donor-main">
+        {error && (
           <InfoNotice tone="amber">
             {error}{" "}
-            <button className="btn btn-ghost small" onClick={() => void load()}>
+            <button type="button" className="btn btn-ghost small" onClick={() => void load()}>
               <RefreshCw size={14} /> إعادة المحاولة
             </button>
           </InfoNotice>
-        ) : !data ? (
+        )}
+        {!data ? (
           preview ? (
-            <InfoNotice tone="amber">
-              حساب المتابعة غير مكتمل: تأكد أن الملف نشط ومرتبط بمؤسسة.
-            </InfoNotice>
-          ) : (
-            <Spinner label="تحميل مؤشرات المساجد..." />
+            <InfoNotice tone="amber">حساب المؤسسة غير مكتمل: تأكد أن الملف نشط ومرتبط بمؤسسة.</InfoNotice>
+          ) : error ? null : (
+            <Spinner label="تحميل بيانات المساجد..." />
           )
         ) : section === "development" ? (
           <InstitutionDevelopment mosques={data.mosques.map(m => ({ id: m.id, name: m.name }))} />
         ) : section === "reports" ? (
-          <InstitutionReportPanel />
-        ) : (
           <>
-            <div className="maint-strip">
-              <div>
-                <span>عدد المساجد</span>
-                <b>{num(data.mosques.length)}</b>
-              </div>
-              <div>
-                <span>طلبات الصيانة</span>
-                <b>{num(totals!.total)}</b>
-              </div>
-              <div>
-                <span>المعلقة</span>
-                <b>{num(totals!.open)}</b>
-              </div>
-              <div>
-                <span>نسبة الإنجاز</span>
-                <b>{totals!.total ? `${Math.round((totals!.done / totals!.total) * 100)}%` : "—"}</b>
-              </div>
-            </div>
-            <p className="muted small" style={{ margin: 0 }}>
-              مهام العمال والنظافة عن شهر {formatDate(data.today).replace(/^\S+\s/, "")} حتى اليوم ·
-              تُحدَّث البيانات تلقائيًا كل دقيقة.
-            </p>
-            {all.length > 0 && (
-              <MaintenanceFilterBar
-                requests={all}
-                value={rf}
-                onChange={setRf}
-                nameOf={mosqueName}
-                hide={["institutionId", "overdue"]}
-                placeholder="ابحث عن طلب بالاسم أو المسجد…"
-              />
-            )}
-            {filtering && (
-              <Panel title={`نتائج البحث في طلبات الصيانة (${num(results.length)})`}>
-                {results.length ? (
-                  <div className="worker-list">
-                    {results.map(r => (
-                      <div key={r.id} className="worker-row">
-                        <span>
-                          {r.name}
-                          <small className="muted" style={{ display: "block" }}>
-                            {r.mosqueName} · {formatDate(r.completedAt ?? r.date)}
-                            {r.priority === "عاجلة" ? " · عاجلة" : ""}
-                          </small>
-                        </span>
-                        <StatusBadge status={r.status} />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="muted small">لا توجد طلبات مطابقة.</p>
-                )}
-              </Panel>
-            )}
-            {data.contract && <DonorContract contract={data.contract} today={data.today} />}
-            {data.mosques.length ? (
-              data.mosques.map(m => <DonorMosqueCard key={m.id} mosque={m} />)
-            ) : (
-              <InfoNotice>لا توجد مساجد مسجلة لهذه المؤسسة بعد.</InfoNotice>
-            )}
+            <InstitutionReportPanel />
+            <VisitReports mosques={data.mosques} />
+            {data.contract && <Contract contract={data.contract} today={data.today} />}
           </>
+        ) : section === "requests" ? (
+          <Requests data={data} mosqueId={mosqueId} setMosqueId={setMosqueId} />
+        ) : (
+          <Overview data={data} go={go} />
         )}
       </main>
+      <footer className="inst-foot">جمعية يعمر للعناية بالمساجد</footer>
     </div>
   );
 }
 
+/** The institution's logo on a light plate; an icon when none was uploaded. */
+function InstitutionLogo({ id }: { id?: string | null }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    let made = "";
+    fileObjectUrl(id)
+      .then(u => {
+        made = u;
+        if (alive) setUrl(u);
+        else URL.revokeObjectURL(u);
+      })
+      .catch(() => {}); // the icon stays
+    return () => {
+      alive = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id]);
+  return (
+    <div className={"inst-logo" + (url ? "" : " empty")}>
+      {url ? <img src={url} alt="شعار المؤسسة" /> : <Building2 size={34} aria-hidden />}
+    </div>
+  );
+}
+
+function Overview({ data, go }: { data: DonorDashboard; go: Go }) {
+  const { mosques } = data;
+  const sum = (key: "total" | "open" | "done") =>
+    mosques.reduce((t, m) => t + m.indicators.maintenance[key], 0);
+  const total = sum("total");
+  const done = sum("done");
+  const latest = rowsOf(mosques, m => m.recentDone)
+    .sort((a, b) => newest(a.completedAt ?? a.date, b.completedAt ?? b.date))
+    .slice(0, 5);
+  if (!mosques.length) return <InfoNotice>لا توجد مساجد مسجلة لهذه المؤسسة بعد.</InfoNotice>;
+  return (
+    <>
+      <div className="inst-kpis">
+        <Kpi icon={<Building2 size={20} />} label="المساجد" value={num(mosques.length)} />
+        <Kpi icon={<CheckCircle2 size={20} />} label="طلبات صيانة أُنجزت" value={num(done)} />
+        <Kpi icon={<Clock3 size={20} />} label="طلبات قيد المتابعة" value={num(sum("open"))} />
+        <Kpi
+          icon={<CalendarCheck size={20} />}
+          label="نسبة الإنجاز"
+          value={total ? `${Math.round((done / total) * 100)}%` : "—"}
+        />
+      </div>
+      <Panel title="مساجدكم" subtitle="اختر مسجدًا لعرض طلباته ومحاضر زياراته.">
+        <div className="inst-mosques">
+          {mosques.map(m => (
+            <MosqueRow key={m.id} mosque={m} onOpen={() => go("requests", m.id)} />
+          ))}
+        </div>
+      </Panel>
+      <div className="inst-columns">
+        <Panel title="آخر الأعمال المنجزة">
+          <RequestRows rows={latest} compact empty="لا توجد أعمال منجزة بعد." />
+        </Panel>
+        <VisitReports mosques={mosques} limit={5} onAll={() => go("reports")} />
+      </div>
+      <div className="inst-actions">
+        <button type="button" onClick={() => go("reports")}>
+          <Files size={22} aria-hidden />
+          <span>
+            <b>تنزيل تقرير</b>
+            <small>شهري أو نصف سنوي بصيغة PDF</small>
+          </span>
+          <ChevronLeft size={18} aria-hidden />
+        </button>
+        <button type="button" onClick={() => go("development")}>
+          <Lightbulb size={22} aria-hidden />
+          <span>
+            <b>رفع طلب تطويري</b>
+            <small>فكرة أو تحسين لأحد مساجدكم</small>
+          </span>
+          <ChevronLeft size={18} aria-hidden />
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Kpi({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+  return (
+    <div className="inst-kpi">
+      <i aria-hidden>{icon}</i>
+      <b>{value}</b>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function MosqueRow({ mosque: m, onOpen }: { mosque: DonorMosque; onOpen: () => void }) {
+  const { total, done, open, percent } = m.indicators.maintenance;
+  const place = shortAddress(m.address);
+  return (
+    <button type="button" className="inst-mosque" onClick={onOpen}>
+      <span className="inst-mosque-name">
+        <b>{m.name}</b>
+        {place && (
+          <small>
+            <MapPin size={13} aria-hidden /> {place}
+          </small>
+        )}
+      </span>
+      {total ? (
+        <span className="inst-progress">
+          <span>
+            أُنجز {num(done)} من {num(total)} طلب
+            <b>{percent}%</b>
+          </span>
+          <span className="inst-track" aria-hidden>
+            <i style={{ width: `${percent}%` }} />
+          </span>
+        </span>
+      ) : (
+        <span className="inst-progress muted">لا توجد طلبات صيانة مسجلة</span>
+      )}
+      <span className={"inst-open" + (open ? "" : " none")}>
+        {open ? `${num(open)} قيد المتابعة` : total ? "لا طلبات معلقة" : ""}
+      </span>
+      <ChevronLeft size={18} aria-hidden />
+    </button>
+  );
+}
+
+function Requests({
+  data,
+  mosqueId,
+  setMosqueId,
+}: {
+  data: DonorDashboard;
+  mosqueId: string;
+  setMosqueId: (id: string) => void;
+}) {
+  const [state, setState] = useState<"open" | "done">("open");
+  const [query, setQuery] = useState("");
+  const mosque = data.mosques.find(m => m.id === mosqueId);
+  const shown = useMemo(() => (mosque ? [mosque] : data.mosques), [mosque, data.mosques]);
+  const lists = useMemo(() => {
+    const words = query.trim().split(/\s+/).filter(Boolean);
+    const match = (r: Row) => {
+      const t = requestTitle(r.name);
+      const text = `${r.name} ${t.title} ${t.category ?? ""} ${r.mosqueName}`;
+      return words.every(w => text.includes(w));
+    };
+    return {
+      open: rowsOf(shown, m => m.openRequests).filter(match).sort((a, b) => newest(a.date, b.date)),
+      done: rowsOf(shown, m => m.recentDone)
+        .filter(match)
+        .sort((a, b) => newest(a.completedAt ?? a.date, b.completedAt ?? b.date)),
+    };
+  }, [shown, query]);
+  const ind = mosque?.indicators;
+  // Only what has something to measure: an empty gauge tells the institution nothing.
+  const meters = ind
+    ? [
+        { label: "توفر المواد في المخزون", r: ind.stock, note: `${num(ind.stock.measured)} صنف محسوب` },
+        { label: "إنجاز مهام العامل", r: ind.tasks, note: `${num(ind.tasks.done)} من ${num(ind.tasks.total)} مهمة هذا الشهر` },
+        { label: "أعمال النظافة", r: ind.cleaning, note: `${num(ind.cleaning.done)} من ${num(ind.cleaning.total)} مهمة هذا الشهر` },
+      ].filter(x => x.r.percent !== null)
+    : [];
+  return (
+    <>
+      <div className="inst-chips" role="group" aria-label="اختيار المسجد">
+        {[{ id: "", name: "كل المساجد" }, ...data.mosques].map(m => (
+          <button
+            key={m.id}
+            type="button"
+            aria-pressed={(mosque?.id ?? "") === m.id}
+            className={(mosque?.id ?? "") === m.id ? "active" : ""}
+            onClick={() => setMosqueId(m.id)}
+          >
+            {m.name}
+          </button>
+        ))}
+      </div>
+      {meters.length > 0 && (
+        <div className="meter-grid">
+          {meters.map(x => (
+            <Meter key={x.label} label={x.label} percent={x.r.percent} note={x.note} empty="" />
+          ))}
+        </div>
+      )}
+      <Panel title="طلبات الصيانة">
+        <div className="inst-filter">
+          <div className="tabs" role="tablist" aria-label="حالة الطلبات">
+            {(
+              [
+                ["open", `قيد المتابعة (${num(lists.open.length)})`],
+                ["done", "آخر المكتملة"],
+              ] as const
+            ).map(([id, text]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={state === id}
+                className={state === id ? "active" : ""}
+                onClick={() => setState(id)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          <SearchBox value={query} onChange={setQuery} placeholder="ابحث في الطلبات" />
+        </div>
+        <RequestRows
+          rows={lists[state]}
+          hideMosque={!!mosque}
+          empty={
+            query.trim()
+              ? "لا توجد طلبات مطابقة للبحث."
+              : state === "open"
+                ? "لا توجد طلبات قيد المتابعة."
+                : "لا توجد طلبات مكتملة بعد."
+          }
+        />
+      </Panel>
+      {mosque && <VisitReports mosques={[mosque]} />}
+    </>
+  );
+}
+
+function RequestRows({
+  rows,
+  empty,
+  hideMosque,
+  compact,
+}: {
+  rows: Row[];
+  empty: string;
+  hideMosque?: boolean;
+  compact?: boolean;
+}) {
+  if (!rows.length) return <p className="muted">{empty}</p>;
+  return (
+    <ul className="inst-rows">
+      {rows.map(r => {
+        const t = requestTitle(r.name);
+        return (
+          <li key={r.id}>
+            <span>
+              <b>{t.title}</b>
+              <small>
+                {[
+                  t.category,
+                  hideMosque ? null : r.mosqueName,
+                  r.completedAt ? `أُنجز ${day(r.completedAt)}` : `رُفع ${day(r.date)}`,
+                  t.number && !compact ? `رقم\u00a0${t.number}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+            </span>
+            <StatusBadge status={r.status} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Visit reports the association approved and published, as PDF. */
+function VisitReports({ mosques, limit, onAll }: { mosques: DonorMosque[]; limit?: number; onAll?: () => void }) {
+  const [error, setError] = useState("");
+  const all = mosques
+    .flatMap(m => (m.reports ?? []).map(r => ({ ...r, mosqueName: m.name })))
+    .sort((a, b) => newest(a.date, b.date));
+  const facts = (r: DonorReport) =>
+    [
+      r.score === null ? "" : `البنود السليمة ${num(r.score)}%`,
+      r.remarks ? `الملاحظات ${num(r.remarks)}` : "",
+    ].filter(Boolean);
+  return (
+    <Panel
+      title={limit ? "آخر محاضر الزيارات" : `محاضر الزيارات المعتمدة (${num(all.length)})`}
+      action={
+        limit && onAll && all.length > limit ? (
+          <button type="button" className="btn btn-ghost small" onClick={onAll}>
+            عرض الكل
+          </button>
+        ) : undefined
+      }
+    >
+      {all.length ? (
+        <ul className="inst-rows">
+          {all.slice(0, limit).map(r => (
+            <li key={r.visitId}>
+              <span>
+                <b>{r.mosqueName}</b>
+                <small>{[day(r.date), ...facts(r)].join(" · ")}</small>
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary small"
+                aria-label={`تنزيل محضر زيارة ${r.mosqueName} ${day(r.date)}`}
+                onClick={() => {
+                  setError("");
+                  downloadFile(r.pdfFileId, `محضر زيارة - ${r.mosqueName} - ${r.date ?? ""}.pdf`).catch(e =>
+                    setError(e.message)
+                  );
+                }}
+              >
+                <Download size={15} aria-hidden /> PDF
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">لا توجد محاضر زيارات معتمدة بعد.</p>
+      )}
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+    </Panel>
+  );
+}
+
 /** The institution's own contract with the association, read-only, with its PDF. */
-function DonorContract({ contract, today }: { contract: InstitutionContract; today: string }) {
+function Contract({ contract, today }: { contract: InstitutionContract; today: string }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const st = contractStatus(contract, today);
   return (
     <Panel
-      title="عقد التشغيل والصيانة مع الجمعية"
+      title="العقد مع الجمعية"
       subtitle={contract.title}
       action={
         contract.fileId ? (
           <button
+            type="button"
             className="btn btn-secondary small"
             onClick={() => {
               setError("");
               downloadFile(contract.fileId!, contract.fileName || "العقد.pdf").catch(e => setError(e.message));
             }}
           >
-            <Download size={14} /> ملف العقد
+            <Download size={15} aria-hidden /> ملف العقد
           </button>
         ) : undefined
       }
@@ -263,117 +529,24 @@ function DonorContract({ contract, today }: { contract: InstitutionContract; tod
         {st.daysLeft !== null &&
           (st.daysLeft >= 0 ? ` · متبقٍ ${num(st.daysLeft)} يوم` : ` · منذ ${num(-st.daysLeft)} يوم`)}
       </span>
-      {error && <p className="error-text">{error}</p>}
-      {open ? (
-        <ContractView contract={contract} today={today} hideNotes />
-      ) : null}
-      <button className="btn btn-ghost small" style={{ marginTop: 10 }} onClick={() => setOpen(v => !v)}>
-        {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-        {open ? "إخفاء تفاصيل العقد" : "عرض تفاصيل العقد"}
-      </button>
-    </Panel>
-  );
-}
-
-function DonorMosqueCard({ mosque }: { mosque: DonorDashboard["mosques"][number] }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Panel title={mosque.name} subtitle={mosque.address ?? undefined}>
-      <MosqueIndicatorsView
-        ind={mosque.indicators}
-        stockEmpty={
-          mosque.indicators.stock.total
-            ? "لم تُحدَّد الحدود العليا للأصناف بعد"
-            : "لا توجد أصناف في مخزون المسجد"
-        }
-      />
-      <button
-        className="btn btn-ghost small"
-        style={{ marginTop: 10 }}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-        {open ? "إخفاء طلبات الصيانة" : "عرض طلبات الصيانة"}
-      </button>
-      {open && (
-        <div className="donor-requests">
-          <RequestList
-            title={`الطلبات المعلقة (${num(mosque.openRequests.length)})`}
-            rows={mosque.openRequests}
-            empty="لا توجد طلبات معلقة."
-          />
-          <RequestList
-            title="آخر الطلبات المكتملة"
-            rows={mosque.recentDone}
-            empty="لا توجد طلبات مكتملة."
-          />
-        </div>
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
       )}
-      <ReportList mosque={mosque} />
-    </Panel>
-  );
-}
-
-/** Visit reports the association approved and published for this mosque, as PDF. */
-function ReportList({ mosque }: { mosque: DonorDashboard["mosques"][number] }) {
-  const [error, setError] = useState("");
-  const reports = mosque.reports ?? [];
-  if (!reports.length) return null;
-  return (
-    <div className="donor-requests">
-      <h4 className="donor-list-title">محاضر الزيارات المعتمدة ({num(reports.length)})</h4>
-      <div className="worker-list">
-        {reports.map(r => (
-          <div key={r.visitId} className="worker-row">
-            <span>
-              محضر زيارة {formatDate(r.date)}
-              <small className="muted" style={{ display: "block" }}>
-                {r.score === null ? "" : `البنود السليمة ${num(r.score)}%`}
-                {r.remarks ? ` · ملاحظات ${num(r.remarks)}` : ""}
-              </small>
-            </span>
-            <button
-              className="btn btn-secondary small"
-              onClick={() => {
-                setError("");
-                downloadFile(r.pdfFileId, `محضر زيارة - ${mosque.name} - ${r.date ?? ""}.pdf`).catch(
-                  e => setError(e.message)
-                );
-              }}
-            >
-              <Download size={14} /> PDF
-            </button>
-          </div>
-        ))}
+      {open && <ContractView contract={contract} today={today} hideNotes />}
+      <div>
+        <button
+          type="button"
+          className="btn btn-ghost small"
+          style={{ marginTop: 12 }}
+          aria-expanded={open}
+          onClick={() => setOpen(v => !v)}
+        >
+          {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          {open ? "إخفاء تفاصيل العقد" : "عرض تفاصيل العقد"}
+        </button>
       </div>
-      {error && <p className="error-text">{error}</p>}
-    </div>
-  );
-}
-
-function RequestList({ title, rows, empty }: { title: string; rows: DonorRequest[]; empty: string }) {
-  return (
-    <div>
-      <h4 className="donor-list-title">{title}</h4>
-      {rows.length ? (
-        <div className="worker-list">
-          {rows.map(r => (
-            <div key={r.id} className="worker-row">
-              <span>
-                {r.name}
-                <small className="muted" style={{ display: "block" }}>
-                  {formatDate(r.completedAt ?? r.date)}
-                  {r.priority === "عاجلة" ? " · عاجلة" : ""}
-                </small>
-              </span>
-              <StatusBadge status={r.status} />
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="muted small">{empty}</p>
-      )}
-    </div>
+    </Panel>
   );
 }
