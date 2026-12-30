@@ -1,3 +1,5 @@
+import { MAINTENANCE_STAGES as REQUEST_STAGES, hasMaintenanceDeletePermission, maintenanceStageOf as requestStageOf } from "../shared/ops";
+import { walletSummary } from "../shared/finance";
 import { STAGE_LIMITS_KEY, isStageLimits } from "../shared/stage-limits";
 import { executiveMayView } from "../shared/executive-view";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -215,6 +217,7 @@ const employeeDataKeys: Partial<Record<EntityKind, string[]>> = {
     "scope",
     "visitReports",
     "maintenanceStatus",
+    "maintenanceDelete",
     "finance",
   ],
   task: [
@@ -1335,6 +1338,9 @@ function validateRecord(r: OpsRecord) {
     if (r.data.maintenanceStatus === undefined) r.data.maintenanceStatus = false;
     if (typeof r.data.maintenanceStatus !== "boolean")
       fail("صلاحية تحديث حالة الصيانة يجب أن تكون قيمة منطقية");
+    if (r.data.maintenanceDelete === undefined) r.data.maintenanceDelete = false;
+    if (typeof r.data.maintenanceDelete !== "boolean")
+      fail("صلاحية حذف طلبات الصيانة يجب أن تكون قيمة منطقية");
     if (r.data.finance === undefined) r.data.finance = false;
     if (typeof r.data.finance !== "boolean")
       fail("صلاحية المالية يجب أن تكون قيمة منطقية");
@@ -1342,6 +1348,7 @@ function validateRecord(r: OpsRecord) {
     if (["donor", "contractor", "executive"].includes(r.data.scope)) {
       r.data.visitReports = false;
       r.data.maintenanceStatus = false;
+      r.data.maintenanceDelete = false;
       r.data.finance = false;
     }
   }
@@ -2270,6 +2277,8 @@ async function donorDashboardFor(db: Executor, actual: OpsActor): Promise<DonorD
           "product",
           "balance",
           "visit",
+          "funding",
+          "expense",
         ])
       )
   ).map(serializeRecord);
@@ -2343,7 +2352,28 @@ async function donorDashboardFor(db: Executor, actual: OpsActor): Promise<DonorD
     contract = shared;
   }
   const logo = institution.data.logoFileId;
+  const mosqueIds = new Set(mosques.map(m => m.id));
+  const stageOf = records
+    .filter(r => r.kind === "maintenance" && !r.archivedAt && !!r.mosqueId && mosqueIds.has(r.mosqueId))
+    .map(r => requestStageOf(r.status));
+  const money = walletSummary(records, institution.id);
+  const year = today.slice(0, 4);
   return {
+    stages: REQUEST_STAGES.map(status => ({
+      status,
+      count: stageOf.filter(s => s === status).length,
+    })),
+    wallet:
+      money.funded || money.spent
+        ? {
+            remaining: money.remaining,
+            year,
+            yearSpent:
+              money.byMonth
+                .filter(m => m.month.startsWith(year))
+                .reduce((sum, m) => sum + Math.round(m.amount * 100), 0) / 100,
+          }
+        : null,
     institution: {
       id: institution.id,
       name: institution.name,
@@ -3318,7 +3348,13 @@ export async function removeRecord(user: OpsActor, id: string) {
   const db = await opsDb();
   return db.transaction(async tx => {
     const actual = await authenticatedActor(user, tx, true);
-    requireOpsAdmin(actual);
+    if (actual.role !== "admin") {
+      // Owner decision 2026-12-30: granted accounts delete maintenance requests they can see.
+      requireAdmission(actual);
+      const granted = hasMaintenanceDeletePermission(await activeProfileOf(tx, actual));
+      if (!granted || (await assertAccessible(actual, id, tx)).kind !== "maintenance")
+        requireOpsAdmin(actual);
+    }
     const before = serializeRecord(await lockedRow(tx, id));
     if (before.kind === "movement")
       fail("حركات المخزون ثابتة ولا يجوز حذفها أو إخفاؤها", "FORBIDDEN");

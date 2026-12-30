@@ -1912,6 +1912,66 @@ describe("stock and workflow pure validation", () => {
       await expect(move("مكتمل", { completionImages: ["f1"] })).rejects.toThrow("صورة غير صالحة");
     });
   });
+  describe("delete permission granted to an employee (owner decision 2026-12-30)", () => {
+    const setup = (data: Record<string, any>) =>
+      fakeDb(employee, [
+        record("m1", "mosque"),
+        record(employee.employeeId!, "employee", {
+          data: { active: true, scope: "all", supervisesAllMosques: true, ...data },
+        }),
+        record("r1", "maintenance", { status: "جديد", mosqueId: "m1" }),
+        record("t1", "task", { status: "مطلوب", mosqueId: "m1", assigneeId: employee.employeeId }),
+      ]);
+    const remove = (id: string) => opsRouter.createCaller(ctx(employee)).remove({ id });
+    it("archives a maintenance request and records who did it", async () => {
+      const { writes } = setup({ maintenanceDelete: true });
+      await expect(remove("r1")).resolves.toEqual({ success: true });
+      expect(writes.mock.calls.find(c => c[1] === opsRecords)![2].archivedAt).toBeTruthy();
+      expect(writes.mock.calls.some(c => c[2]?.action === "archive" && c[2]?.recordId === "r1")).toBe(true);
+    });
+    it("is refused without the grant, to read-only scopes and for other records", async () => {
+      for (const [data, id] of [
+        [{}, "r1"],
+        [{ maintenanceStatus: true }, "r1"],
+        [{ maintenanceDelete: true, active: false }, "r1"],
+        [{ maintenanceDelete: true, scope: "contractor" }, "r1"],
+        [{ maintenanceDelete: true }, "t1"],
+      ] as const) {
+        const { writes } = setup(data);
+        await expect(remove(id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(writes).not.toHaveBeenCalled();
+      }
+    });
+  });
+  it("shows an institution its requests per stage and its own wallet only", async () => {
+    const donorUser = { ...employee, id: 9, employeeId: "d1", openId: "d" };
+    const year = new Date(Date.now() + 3 * 3600e3).getUTCFullYear();
+    const money = (id: string, kind: "funding" | "expense", institutionId: string, amount: number, date: string, status = "مدونة") =>
+      record(id, kind, { institutionId, status, date, data: { amount, vendor: "مورد سري" } });
+    fakeDb(donorUser, [
+      record("d1", "employee", { institutionId: "inst-a", data: { active: true, scope: "donor" } }),
+      record("inst-a", "institution"),
+      record("inst-b", "institution"),
+      record("a1", "mosque", { institutionId: "inst-a" }),
+      record("b1", "mosque", { institutionId: "inst-b" }),
+      record("q1", "maintenance", { mosqueId: "a1", status: "جديد" }),
+      record("q2", "maintenance", { mosqueId: "a1", status: "انتظار رد المؤسسة" }),
+      record("q3", "maintenance", { mosqueId: "a1", status: "تمت المراجعة" }),
+      record("q4", "maintenance", { mosqueId: "a1", status: "ملغي" }),
+      record("q5", "maintenance", { mosqueId: "b1", status: "جديد" }),
+      money("f1", "funding", "inst-a", 1000, `${year - 1}-01-05`),
+      money("x1", "expense", "inst-a", 100.25, `${year}-01-05`),
+      money("x2", "expense", "inst-a", 50, `${year - 1}-12-05`),
+      money("x3", "expense", "inst-a", 70, `${year}-01-05`, "بانتظار الفاتورة"),
+      money("x4", "expense", "inst-b", 999, `${year}-01-05`),
+    ]);
+    const dash = await opsRouter.createCaller(ctx(donorUser)).donorDashboard();
+    expect(Object.fromEntries(dash.stages.map(s => [s.status, s.count]))).toEqual({
+      جديد: 1, "قيد المعاينة": 0, "قيد التسعير": 0, "انتظار رد المؤسسة": 1, "قيد التنفيذ": 0, مكتمل: 1, متأخر: 0, ملغي: 1,
+    });
+    expect(dash.wallet).toEqual({ remaining: 849.75, year: String(year), yearSpent: 100.25 });
+    expect(JSON.stringify(dash)).not.toContain("مورد سري");
+  });
   it("a submitted visit report marks the visit «منفذة» once, keeping its history", () => {
     const actor = { id: 7, name: "مراقب" };
     const done = visitDoneColumns(

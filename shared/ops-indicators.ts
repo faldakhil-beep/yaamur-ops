@@ -84,6 +84,10 @@ export interface DonorDashboard {
   /** The institution's own contract with the association, without the admin's internal notes. */
   contract?: import("./contract").InstitutionContract | null;
   today: string;
+  /** Requests of its mosques in each approved stage, in order (owner request 2026-12-30). */
+  stages: { status: string; count: number }[];
+  /** Its wallet balance and everything recorded as spent this year; null without any entry. */
+  wallet: { remaining: number; year: string; yearSpent: number } | null;
   mosques: DonorMosque[];
 }
 export function mosqueIndicators(

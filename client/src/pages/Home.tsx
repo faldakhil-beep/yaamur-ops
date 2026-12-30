@@ -29,6 +29,7 @@ import {
   formatDate,
   num,
 } from "@/components/ops/ui";
+import { STAGE_COLOR } from "@/lib/stage-colors";
 import { OverdueRequests } from "@/components/ops/OverdueRequests";
 import { OVERDUE_ALERT_ID, deriveAlerts, deriveMetrics } from "@/lib/ops-metrics";
 import {
@@ -88,16 +89,6 @@ export default function Home() {
     .slice(0, 5);
   const inStage = (stage: string) =>
     metrics.maintenance.filter(r => maintenanceStageOf(r.status) === stage).length;
-  const STAGE_COLOR: Record<string, string> = {
-    جديد: "#EFD664",
-    "قيد المعاينة": "#7B5BB5",
-    "قيد التسعير": "#C98A2E",
-    [MAINTENANCE_AWAITING_INSTITUTION]: "#3E7CB1",
-    "قيد التنفيذ": "#00A186",
-    مكتمل: "#D2DED7",
-    متأخر: "#B3452F",
-    ملغي: "#8E9690",
-  };
   const groups = MAINTENANCE_STAGES.map(stage => ({
     label: maintenanceStatusLabel(stage),
     color: STAGE_COLOR[stage],

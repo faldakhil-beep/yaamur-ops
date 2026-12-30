@@ -53,6 +53,7 @@ import { TranslatedNote } from "@/components/ops/Translated";
 import {
   MAINTENANCE_CANCELLED,
   maintenanceStatusLabel,
+  MAINTENANCE_DELETE_PERMISSION_LABEL,
   MAINTENANCE_STATUS_PERMISSION_LABEL,
   hasMaintenanceStatusPermission,
   maintenanceStatusOptions,
@@ -2683,6 +2684,9 @@ function EmployeeForm({
   const [maintenanceStatus, setMaintenanceStatus] = useState(
     record?.data.maintenanceStatus === true
   );
+  const [maintenanceDelete, setMaintenanceDelete] = useState(
+    record?.data.maintenanceDelete === true
+  );
   const [finance, setFinance] = useState(record?.data.finance === true);
   const mosquesList = active(ops.records, "mosque");
   const institutionsList = active(ops.records, "institution");
@@ -2718,6 +2722,8 @@ function EmployeeForm({
                         false === ["donor", "contractor", "executive"].includes(scope) && visitReports,
                       maintenanceStatus:
                         !["donor", "contractor", "executive"].includes(scope) && maintenanceStatus,
+                      maintenanceDelete:
+                        !["donor", "contractor", "executive"].includes(scope) && maintenanceDelete,
                       finance: !["donor", "contractor", "executive"].includes(scope) && finance,
                       dailyTasks: ["donor", "contractor", "executive"].includes(scope) ? [] : dailyTasks.map(t => ({
                         ...t,
@@ -2855,6 +2861,20 @@ function EmployeeForm({
                   <select
                     value={maintenanceStatus ? "yes" : "no"}
                     onChange={e => setMaintenanceStatus(e.target.value === "yes")}
+                  >
+                    <option value="no">غير مفعّلة</option>
+                    <option value="yes">مفعّلة</option>
+                  </select>
+                </Field>
+              )}
+              {scope !== "donor" && scope !== "contractor" && scope !== "executive" && (
+                <Field
+                  label={MAINTENANCE_DELETE_PERMISSION_LABEL}
+                  hint="تسمح بحذف طلبات الصيانة ضمن نطاقه. يبقى الطلب المحذوف محفوظًا في سجل المنصة مع اسم من حذفه."
+                >
+                  <select
+                    value={maintenanceDelete ? "yes" : "no"}
+                    onChange={e => setMaintenanceDelete(e.target.value === "yes")}
                   >
                     <option value="no">غير مفعّلة</option>
                     <option value="yes">مفعّلة</option>

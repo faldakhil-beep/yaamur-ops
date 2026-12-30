@@ -35,6 +35,7 @@ import {
   maintenanceStageOf,
   maintenanceStatusLabel,
   nextMaintenanceStage,
+  hasMaintenanceDeletePermission,
   hasMaintenanceStatusPermission,
   maintenanceStatusOptions,
   todayRiyadh,
@@ -1386,12 +1387,68 @@ function ContractorBadge({ record }: { record: OpsRecord }) {
   );
 }
 
+function DeleteRequest({
+  record,
+  onClose,
+  onDeleted,
+}: {
+  record: OpsRecord;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const ops = useOps();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function confirm() {
+    setPending(true);
+    setError("");
+    try {
+      await ops.run(() => api.remove(record.id), "تم حذف الطلب");
+      onDeleted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر حذف الطلب");
+      setPending(false);
+    }
+  }
+  return (
+    <Modal open title="حذف طلب الصيانة" onClose={() => !pending && onClose()}>
+      <p className="emp-delete-question">
+        هل تريد حذف الطلب <b>{record.name}</b>؟
+      </p>
+      <ul className="emp-delete-list">
+        <li>يختفي الطلب من كل الحسابات والإحصائيات والتقارير.</li>
+        <li>لا يمكن استرجاعه من المنصة بعد حذفه.</li>
+      </ul>
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form-actions">
+        <button
+          type="button"
+          className="btn btn-danger"
+          disabled={pending || ops.busy}
+          onClick={() => void confirm()}
+        >
+          <Trash2 size={16} /> {pending ? "جارٍ الحذف…" : "نعم، احذف الطلب"}
+        </button>
+        <button type="button" className="btn btn-ghost" disabled={pending} onClick={onClose}>
+          إلغاء
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 function MaintenanceDetails({
   record,
   onEdit,
+  onDeleted,
 }: {
   record: OpsRecord;
   onEdit: () => void;
+  onDeleted: () => void;
 }) {
   const { records, user, refresh } = useOps();
   const admin = seesAll(user);
@@ -1416,6 +1473,12 @@ function MaintenanceDetails({
     records.find(r => r.id === id)?.name || "غير مسجل";
   const materials = materialsOf(record);
   const [changingStatus, setChangingStatus] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const canDelete =
+    !record.archivedAt &&
+    !isReadOnlyAccount(user) &&
+    (user?.role === "admin" ||
+      hasMaintenanceDeletePermission(records.find(r => r.id === user?.employeeId)));
   const canChangeStatus =
     !record.archivedAt &&
     !isReadOnlyAccount(user) &&
@@ -1458,6 +1521,19 @@ function MaintenanceDetails({
               <Pencil size={16} />
               {admin ? "تعديل بيانات الطلب" : "إضافة متابعة ميدانية"}
             </button>
+            {canDelete && (
+              <button type="button" className="btn btn-danger" onClick={() => setDeleting(true)}>
+                <Trash2 size={16} />
+                حذف الطلب
+              </button>
+            )}
+            {deleting && (
+              <DeleteRequest
+                record={record}
+                onClose={() => setDeleting(false)}
+                onDeleted={onDeleted}
+              />
+            )}
           </div>
         }
       >
@@ -2169,6 +2245,7 @@ export function MaintenancePage() {
           <MaintenanceDetails
             record={selected}
             onEdit={() => setEditor({ record: selected })}
+            onDeleted={() => setSelectedId(null)}
           />
         )}
       </Modal>

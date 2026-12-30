@@ -173,6 +173,23 @@ export function hasMaintenanceStatusPermission(
     !["donor", "contractor", "executive"].includes(profile.data?.scope)
   );
 }
+/**
+ * Owner decision 2026-12-30: employee accounts the admin grants it to (the field monitor) may
+ * delete a maintenance request. Deleting archives it; its history stays.
+ */
+export const MAINTENANCE_DELETE_PERMISSION_LABEL = "صلاحية حذف طلبات الصيانة";
+export function hasMaintenanceDeletePermission(
+  profile: { kind?: string; archivedAt?: string | null; data?: Record<string, any> } | null | undefined
+): boolean {
+  return (
+    !!profile &&
+    profile.kind === "employee" &&
+    !profile.archivedAt &&
+    profile.data?.active === true &&
+    profile.data?.maintenanceDelete === true &&
+    !["donor", "contractor", "executive"].includes(profile.data?.scope)
+  );
+}
 /** The statuses a request may be moved to, for the admin or for a granted employee. */
 export function maintenanceStatusOptions(status: string, admin: boolean): string[] {
   if (!admin && MAINTENANCE_CANCELLED_STATUSES.includes(status)) return [];

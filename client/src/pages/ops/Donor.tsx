@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import {
   Building2,
   CalendarCheck,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
@@ -14,9 +13,12 @@ import {
   LogOut,
   MapPin,
   Package,
+  ReceiptText,
   RefreshCw,
+  Wallet,
 } from "lucide-react";
-import type { OpsRecord } from "@shared/ops";
+import { maintenanceStatusLabel, type OpsRecord } from "@shared/ops";
+import { STAGE_COLOR } from "@/lib/stage-colors";
 import type { DonorDashboard, DonorMosque, DonorReport, DonorRequest } from "@shared/ops-indicators";
 import { requestTitle, shortAddress } from "@shared/donor-view";
 import { useOps } from "@/contexts/OpsContext";
@@ -213,6 +215,8 @@ function Overview({ data, go }: { data: DonorDashboard; go: Go }) {
     mosques.reduce((t, m) => t + m.indicators.maintenance[key], 0);
   const total = sum("total");
   const done = sum("done");
+  const { wallet } = data;
+  const riyals = (n: number) => "\u200e" + num(Math.round(n));
   const latest = rowsOf(mosques, m => m.recentDone)
     .sort((a, b) => newest(a.completedAt ?? a.date, b.completedAt ?? b.date))
     .slice(0, 5);
@@ -220,8 +224,16 @@ function Overview({ data, go }: { data: DonorDashboard; go: Go }) {
   return (
     <>
       <div className="inst-kpis">
-        <Kpi icon={<Building2 size={20} />} label="المساجد" value={num(mosques.length)} />
-        <Kpi icon={<CheckCircle2 size={20} />} label="طلبات صيانة أُنجزت" value={num(done)} />
+        <Kpi
+          icon={<Wallet size={20} />}
+          label="المتبقي في المحفظة (ريال)"
+          value={wallet ? riyals(wallet.remaining) : "—"}
+        />
+        <Kpi
+          icon={<ReceiptText size={20} />}
+          label={`المصروفات الشاملة لسنة ${wallet?.year ?? data.today.slice(0, 4)} (ريال)`}
+          value={wallet ? riyals(wallet.yearSpent) : "—"}
+        />
         <Kpi icon={<Clock3 size={20} />} label="طلبات قيد المتابعة" value={num(sum("open"))} />
         <Kpi
           icon={<CalendarCheck size={20} />}
@@ -229,6 +241,17 @@ function Overview({ data, go }: { data: DonorDashboard; go: Go }) {
           value={total ? `${Math.round((done / total) * 100)}%` : "—"}
         />
       </div>
+      <Panel title="مراحل طلبات الصيانة">
+        <ul className="inst-stages">
+          {data.stages.map(s => (
+            <li key={s.status} className={s.count ? "" : "none"}>
+              <i style={{ background: STAGE_COLOR[s.status] }} aria-hidden />
+              <b>{num(s.count)}</b>
+              <span>{maintenanceStatusLabel(s.status)}</span>
+            </li>
+          ))}
+        </ul>
+      </Panel>
       <Panel title="مساجدكم" subtitle="اختر مسجدًا لعرض طلباته ومحاضر زياراته.">
         <div className="inst-mosques">
           {mosques.map(m => (
