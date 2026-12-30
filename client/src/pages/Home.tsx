@@ -29,7 +29,8 @@ import {
   formatDate,
   num,
 } from "@/components/ops/ui";
-import { deriveAlerts, deriveMetrics } from "@/lib/ops-metrics";
+import { OverdueRequests } from "@/components/ops/OverdueRequests";
+import { OVERDUE_ALERT_ID, deriveAlerts, deriveMetrics } from "@/lib/ops-metrics";
 import {
   MAINTENANCE_AWAITING_INSTITUTION,
   MAINTENANCE_LATE,
@@ -59,7 +60,10 @@ export default function Home() {
   const [period, setPeriod] = useState("month");
   const today = todayRiyadh();
   const metrics = deriveMetrics(records);
-  const alerts = deriveAlerts(records, user?.role === "admin");
+  // Requests past their time have their own panel here.
+  const alerts = deriveAlerts(records, user?.role === "admin").filter(
+    a => a.id !== OVERDUE_ALERT_ID
+  );
   // Visit tasks first so the day's visit is never cut off by the preview limit.
   const isVisitTask = (t: (typeof metrics.tasks)[number]) =>
     /زيارة/.test(String(t.data.type || "") + t.name);
@@ -243,6 +247,7 @@ export default function Home() {
         </ol>
       </section>
       <div className="home-overlap">
+        {user?.role === "admin" && <OverdueRequests />}
         <Panel
           title="يحتاج قرارك"
           action={

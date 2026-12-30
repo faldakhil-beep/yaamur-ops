@@ -2410,6 +2410,24 @@ input, select, textarea { background-color: #fff; }
 .home-overlap > .panel, .home-side > .panel { border-radius: 18px; box-shadow: 0 10px 30px rgba(8, 80, 65, 0.1); margin: 0; }
 .home-side { display: flex; flex-direction: column; gap: 20px; }
 .home-count { font-size: 12px; color: #6c6557; }
+.overdue-panel { grid-column: 1 / -1; }
+.overdue-panel.has-items { border-top: 4px solid #b3452f; }
+.overdue-list { list-style: none; margin: 0; padding: 0; }
+.overdue-list li + li { border-top: 1px solid var(--ivory-line); }
+.overdue-list a { display: grid; grid-template-columns: 1fr 150px 190px; align-items: center; gap: 12px; padding: 12px 6px; }
+.overdue-list a:hover { background: var(--ivory); }
+.overdue-list strong { display: block; font-size: 15px; font-weight: 700; color: #1f2d27; }
+.overdue-list p { margin-top: 2px; font-size: 13px; color: #4f5a53; }
+.overdue-list b { font-size: 14px; font-weight: 700; color: #a53a25; }
+.overdue-list .status-badge, .overdue-list a > span { justify-self: start; }
+.overdue-more { display: block; width: 100%; margin-top: 8px; padding: 11px; border-radius: 10px; background: var(--ivory); border: 1px solid var(--ivory-line); font-size: 14px; font-weight: 700; color: var(--green-deep); cursor: pointer; }
+.overdue-none { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--green-deep); }
+.limits-form > p { margin-bottom: 16px; font-size: 14px; line-height: 1.8; color: #1f2d27; }
+.limits-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+@media (max-width: 700px) {
+  .overdue-list a { grid-template-columns: 1fr auto; }
+  .overdue-list a > div { grid-column: 1 / -1; }
+}
 .decision-list { display: flex; flex-direction: column; gap: 12px; }
 .decision-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--ivory); border: 1px solid var(--ivory-line); }
 .decision-item.red { background: #fbeee9; border-color: #f2d8cf; }

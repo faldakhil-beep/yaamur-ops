@@ -2,6 +2,10 @@ import type { OpsRecord } from "@shared/ops";
 import { todayRiyadh, isDone, isLate } from "@shared/ops";
 import { contractStatus } from "@shared/contract";
 import { walletSummary, walletUsage } from "@shared/finance";
+import { overdueStages } from "@shared/stage-limits";
+
+/** The admin's single alert for requests past their time; the dashboard lists them itself. */
+export const OVERDUE_ALERT_ID = "overdue-requests";
 export interface OpsAlert {
   id: string;
   title: string;
@@ -13,9 +17,26 @@ export interface OpsAlert {
   /** Shown before everything else (decisions only the admin can take). */
   first?: boolean;
 }
-/** `approver`: the real admin, who gives the final approval of submitted visit reports. */
-export function deriveAlerts(records: OpsRecord[], approver = false): OpsAlert[] {
+/**
+ * `approver`: the real admin, who gives the final approval of submitted visit reports.
+ * `stageDays`: the admin's saved time limits for each request status.
+ */
+export function deriveAlerts(
+  records: OpsRecord[],
+  approver = false,
+  stageDays?: unknown
+): OpsAlert[] {
   const result: OpsAlert[] = [];
+  const overdue = approver ? overdueStages(records, stageDays).length : 0;
+  if (overdue)
+    result.push({
+      id: OVERDUE_ALERT_ID,
+      title: "طلبات صيانة تجاوزت مدتها",
+      description: `العدد ${overdue} · القائمة في الصفحة الرئيسية`,
+      href: "/",
+      tone: "red",
+      first: true,
+    });
   const today = todayRiyadh();
   const later = new Date(today + "T00:00:00Z");
   later.setUTCDate(later.getUTCDate() + 30);
@@ -30,7 +51,7 @@ export function deriveAlerts(records: OpsRecord[], approver = false): OpsAlert[]
         href: "/tasks",
         tone: "red",
       });
-    if (r.kind === "maintenance" && isLate(r))
+    if (!approver && r.kind === "maintenance" && isLate(r))
       result.push({
         id: r.id,
         title: "طلب صيانة يحتاج متابعة",

@@ -31,6 +31,21 @@ describe("decisions box", () => {
     expect(deriveAlerts([mosque, visitWithReport("معتمد")], true).some(a => a.id === "v1:report")).toBe(false);
   });
 });
+describe("requests past the time allowed for their status", () => {
+  const old = { ...record("maintenance", "جديد"), id: "late" };
+  it("gives the admin one alert for all of them, and nobody else", () => {
+    const alerts = deriveAlerts([old, { ...old, id: "late2" }], true);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ id: "overdue-requests", first: true });
+    expect(alerts[0].description).toContain("2");
+    expect(deriveAlerts([old], false)).toEqual([]);
+  });
+  it("follows the saved limits", () => {
+    const fresh = { ...old, createdAt: new Date(Date.now() - 20 * 86400000).toISOString() };
+    expect(deriveAlerts([fresh], true)).toHaveLength(1);
+    expect(deriveAlerts([fresh], true, { جديد: 60 })).toEqual([]);
+  });
+});
 describe("contract alerts", () => {
   it("warns the admin before an institution contract ends", () => {
     const inst = (endDate: string): OpsRecord => ({

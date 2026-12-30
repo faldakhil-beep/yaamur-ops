@@ -51,6 +51,7 @@ import {
   Field,
 } from "@/components/ops/ui";
 import { deriveAlerts } from "@/lib/ops-metrics";
+import { STAGE_LIMITS_KEY } from "@shared/stage-limits";
 import { hasNewContractorActivity } from "@/lib/contractor";
 import { KIND_LABELS, type EntityKind } from "@shared/ops";
 import Home from "@/pages/Home";
@@ -472,7 +473,11 @@ function Workspace() {
   const logout = trpc.auth.logout.useMutation({
     onSuccess: () => window.location.reload(),
   });
-  const alerts = deriveAlerts(records, user?.role === "admin");
+  const alerts = deriveAlerts(
+    records,
+    user?.role === "admin",
+    snapshot?.settings?.[STAGE_LIMITS_KEY]
+  );
   // Incoming maintenance requests = not yet handled ("جديد"); refreshed every minute by OpsContext.
   const incoming = records.filter(
     r => r.kind === "maintenance" && !r.archivedAt && r.status === "جديد"

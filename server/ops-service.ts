@@ -1,3 +1,4 @@
+import { STAGE_LIMITS_KEY, isStageLimits } from "../shared/stage-limits";
 import { executiveMayView } from "../shared/executive-view";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
@@ -3498,6 +3499,7 @@ const safeSettingsKeys = new Set([
   "backupPolicy",
   "visitDefaults",
   "timezone",
+  STAGE_LIMITS_KEY,
 ]);
 const readableSettingsKeys = new Set([...safeSettingsKeys, "backupSchedule"]);
 export async function snapshot(user: OpsActor): Promise<OpsSnapshot> {
@@ -3794,6 +3796,8 @@ export async function patchSettings(
         fail(`الإعداد ${key} محمي ولا يمكن تعديله`);
       if (key === "timezone" && value !== "Asia/Riyadh")
         fail("منطقة التشغيل هي الرياض");
+      if (key === STAGE_LIMITS_KEY && !isStageLimits(value))
+        fail("مدة كل حالة عدد أيام صحيح من 1 إلى 365");
       if (
         key === "backupPolicy" &&
         value &&
