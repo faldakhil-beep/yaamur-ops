@@ -125,6 +125,7 @@ const STAGE_TONE: Record<string, string> = {
   "قيد المعاينة": "st-inspect",
   "بانتظار التمويل": "st-funding",
   "قيد التسعير": "st-funding",
+  "انتظار رد المؤسسة": "st-accepted",
   "قيد التنفيذ": "st-progress",
   "قيد العمل": "st-progress",
   مكتمل: "st-done",

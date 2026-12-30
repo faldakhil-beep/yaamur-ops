@@ -142,12 +142,22 @@ export function renderMonthlyReport(input: InstitutionReportInput): Promise<Buff
     /** Centre of the column, or its right edge when align is right. */
     x: number;
     align?: "right" | "center";
+    /** Header size when it differs from the table's. */
+    size?: number;
   }
   type Cell = string | { money: number };
   /** Green header, striped rows, green rule above the shaded total row. */
   function table(x: number, y: number, w: number, cols: Col[], rows: Cell[][], total: Cell[] | null, size = 14, head = 41, row = 41.5) {
     rect(x, y, w, head, C.green);
-    cols.forEach(c => text(c.label, c.x, y + head / 2, size, { color: "#FFFFFF", align: c.align ?? "center" }));
+    cols.forEach(c => {
+      const lines = c.label.split("\n");
+      lines.forEach((line, i) =>
+        text(line, c.x, y + head / 2 + (i - (lines.length - 1) / 2) * 15, c.size ?? size, {
+          color: "#FFFFFF",
+          align: c.align ?? "center",
+        })
+      );
+    });
     y += head;
     const cells = (values: Cell[], cy: number) =>
       values.forEach((v, i) => {
@@ -253,7 +263,13 @@ export function renderMonthlyReport(input: InstitutionReportInput): Promise<Buff
       ],
       "plain"
     );
-    const columns = ["الطلبات", ...t.stages.map(maintenanceStatusLabel), "موثق"];
+    // Many stages in one month: their headers take two lines to stay inside narrow columns.
+    const crowded = t.stages.length > 4;
+    const stageLabel = (s: string) => {
+      const label = maintenanceStatusLabel(s);
+      return crowded || label.length > 12 ? label.replace(/ (\S+)$/, "\n$1") : label;
+    };
+    const columns = ["الطلبات", ...t.stages.map(stageLabel), "موثق"];
     const span = (930 - 576) / columns.length;
     const end = table(
       576,
@@ -261,7 +277,11 @@ export function renderMonthlyReport(input: InstitutionReportInput): Promise<Buff
       485,
       [
         { label: mosque, x: 1042, align: "right" },
-        ...columns.map((label, i) => ({ label, x: 930 - span * (i + 0.5) })),
+        ...columns.map((label, i) => ({
+          label,
+          x: 930 - span * (i + 0.5),
+          size: t.stages.length > 5 ? 9.5 : crowded || label.includes("\n") ? 11 : undefined,
+        })),
       ],
       t.mosques.map(m => [m.mosque, String(m.total), ...m.stages.map(String), String(m.documented)]),
       [

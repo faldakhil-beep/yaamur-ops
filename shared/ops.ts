@@ -101,22 +101,25 @@ export const KIND_LABELS: Record<EntityKind, string> = {
   development: "الطلبات التطويرية",
 };
 /**
- * The request statuses (owner decision 2026-12-28, replacing the seven stages of 2026-12-13).
+ * The request statuses (owner decision 2026-12-28; «قيد المعاينة» and «انتظار رد المؤسسة» added
+ * on 2026-12-30), in their usual order.
  * «جديد» is shown as «طلب جديد» (maintenanceStatusLabel).
  */
 export const MAINTENANCE_LATE = "متأخر";
 /** Closes a request without doing it; admin only. */
 export const MAINTENANCE_CANCELLED = "ملغي";
-export const MAINTENANCE_STAGES = [
+/** The priced request waits for the institution's answer before the work starts. */
+export const MAINTENANCE_AWAITING_INSTITUTION = "انتظار رد المؤسسة";
+/** The usual path. */
+export const MAINTENANCE_PATH = [
   "جديد",
-  "قيد التنفيذ",
+  "قيد المعاينة",
   "قيد التسعير",
+  MAINTENANCE_AWAITING_INSTITUTION,
+  "قيد التنفيذ",
   "مكتمل",
-  MAINTENANCE_LATE,
-  MAINTENANCE_CANCELLED,
 ];
-/** The usual path: work starts (inspection), the cost is priced, then the work is carried out. */
-export const MAINTENANCE_PATH = ["جديد", "قيد التنفيذ", "قيد التسعير", "قيد التنفيذ", "مكتمل"];
+export const MAINTENANCE_STAGES = [...MAINTENANCE_PATH, MAINTENANCE_LATE, MAINTENANCE_CANCELLED];
 /**
  * Older statuses and what each became on 2026-12-28. Records may still carry them and stay
  * readable; a request is only ever moved to one of MAINTENANCE_STAGES.
@@ -126,7 +129,6 @@ export const LEGACY_MAINTENANCE_STATUS_MAP: Record<string, string> = {
   "بانتظار الاعتماد": "جديد",
   مقبول: "قيد التنفيذ",
   معتمد: "قيد التنفيذ",
-  "قيد المعاينة": "قيد التنفيذ",
   "بانتظار التوريد": "قيد التنفيذ",
   "بانتظار التمويل": "قيد التسعير",
   "تمت المراجعة": "مكتمل",
@@ -147,14 +149,11 @@ export const maintenanceStageOf = (status: string) =>
   LEGACY_MAINTENANCE_STATUS_MAP[status] ?? status;
 export const maintenanceStatusLabel = (status: string) =>
   status === "جديد" ? "طلب جديد" : status;
-/** The stage that usually follows; the work stage comes back once the cost has been priced. */
-export function nextMaintenanceStage(r: { status: string; data: Record<string, any> }) {
-  if (r.status === "جديد" || r.status === "قيد التسعير" || r.status === MAINTENANCE_LATE)
-    return "قيد التنفيذ";
-  if (r.status !== "قيد التنفيذ") return undefined;
-  const priced =
-    Array.isArray(r.data.history) && r.data.history.some((h: any) => h?.status === "قيد التسعير");
-  return priced ? "مكتمل" : "قيد التسعير";
+/** The stage that usually follows. */
+export function nextMaintenanceStage(status: string): string | undefined {
+  if (status === MAINTENANCE_LATE) return "قيد التنفيذ";
+  const at = MAINTENANCE_PATH.indexOf(status);
+  return at < 0 ? undefined : MAINTENANCE_PATH[at + 1];
 }
 /**
  * Owner decision 2026-12-27: employee accounts the admin grants it to (the field monitor) may

@@ -3,6 +3,7 @@ import { Filter, Search, X } from "lucide-react";
 import {
   MAINTENANCE_CLOSED_STATUSES,
   MAINTENANCE_LATE,
+  MAINTENANCE_STAGES,
   maintenanceStatusLabel,
   todayRiyadh,
   type OpsRecord,
@@ -132,7 +133,11 @@ export function MaintenanceFilterBar({
   const [more, setMore] = useState(false);
   const options = useMemo(
     () => ({
-      status: uniq(requests.map(r => ({ value: r.status, label: maintenanceStatusLabel(r.status) }))),
+      // Every stage in its usual order, then any older status still on a request.
+      status: Array.from(new Set([...MAINTENANCE_STAGES, ...requests.map(r => r.status)])).map(s => ({
+        value: s,
+        label: maintenanceStatusLabel(s),
+      })),
       mosqueId: uniq(requests.map(r => ({ value: r.mosqueId ?? "", label: nameOf(r.mosqueId) }))),
       institutionId: uniq(
         requests.map(r => ({ value: r.institutionId ?? "", label: nameOf(r.institutionId) }))

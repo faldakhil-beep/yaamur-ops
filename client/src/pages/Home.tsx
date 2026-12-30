@@ -31,6 +31,7 @@ import {
 } from "@/components/ops/ui";
 import { deriveAlerts, deriveMetrics } from "@/lib/ops-metrics";
 import {
+  MAINTENANCE_AWAITING_INSTITUTION,
   MAINTENANCE_LATE,
   MAINTENANCE_STAGES,
   isDone,
@@ -85,8 +86,10 @@ export default function Home() {
     metrics.maintenance.filter(r => maintenanceStageOf(r.status) === stage).length;
   const STAGE_COLOR: Record<string, string> = {
     جديد: "#EFD664",
-    "قيد التنفيذ": "#00A186",
+    "قيد المعاينة": "#7B5BB5",
     "قيد التسعير": "#C98A2E",
+    [MAINTENANCE_AWAITING_INSTITUTION]: "#3E7CB1",
+    "قيد التنفيذ": "#00A186",
     مكتمل: "#D2DED7",
     متأخر: "#B3452F",
     ملغي: "#8E9690",
@@ -171,8 +174,10 @@ export default function Home() {
   const newRequests = inStage("جديد");
   const tiles = [
     { stage: "جديد", tone: "ivory" },
-    { stage: "قيد التنفيذ", tone: "green" },
+    { stage: "قيد المعاينة", tone: "ivory" },
     { stage: "قيد التسعير", tone: "gold" },
+    { stage: MAINTENANCE_AWAITING_INSTITUTION, tone: "gold" },
+    { stage: "قيد التنفيذ", tone: "green" },
     { stage: MAINTENANCE_LATE, tone: "gold" },
   ].map(t => ({
     ...t,

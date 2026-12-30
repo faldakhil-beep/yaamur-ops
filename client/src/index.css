@@ -2202,6 +2202,8 @@ pre {
 .status-option { padding: 9px 14px; border-radius: 999px; border: 1px solid #a9cdb5; background: #fff; color: var(--green-deep); font-weight: 600; font-size: 13px; cursor: pointer; }
 .status-option:hover { background: #e9f3ec; }
 .status-option.active { background: #08704c; border-color: #08704c; color: #fff; }
+.status-changer .form-actions { flex-wrap: wrap; }
+.status-option.current { background: #eceeec; border-color: #d3d8d3; color: #3f4a43; opacity: 1; cursor: default; }
 .status-option.reject { color: #9a3b2c; border-color: #e2b2a4; }
 .status-option.reject.active { background: #b3452f; border-color: #b3452f; color: #fff; }
 .request-extra { margin-top: 12px; border: 1px solid #e3e8df; border-radius: 10px; padding: 8px 12px; background: #fbfcf9; }

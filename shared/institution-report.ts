@@ -6,6 +6,7 @@
  * This file only computes the figures; the layouts live in server/institution-report-*.ts.
  */
 import {
+  MAINTENANCE_AWAITING_INSTITUTION,
   MAINTENANCE_CANCELLED_STATUSES,
   MAINTENANCE_DONE_STATUSES,
   maintenanceStageOf,
@@ -409,7 +410,15 @@ function technicalPart(
   });
   const documented = (l: ReportRequest[]) => l.filter(r => r.photo).length;
   const done = requests.filter(r => r.stage === "مكتمل");
-  const stages = ["مكتمل", "قيد التنفيذ", "قيد التسعير", "جديد", "متأخر"].filter(
+  const stages = [
+    "مكتمل",
+    "قيد التنفيذ",
+    MAINTENANCE_AWAITING_INSTITUTION,
+    "قيد التسعير",
+    "قيد المعاينة",
+    "جديد",
+    "متأخر",
+  ].filter(
     s => ["مكتمل", "قيد التنفيذ", "جديد"].includes(s) || requests.some(r => r.stage === s)
   );
   const accounts = new Map<string, number>();

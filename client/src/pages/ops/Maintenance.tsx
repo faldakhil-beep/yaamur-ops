@@ -25,6 +25,7 @@ import {
   Wrench,
 } from "lucide-react";
 import {
+  MAINTENANCE_AWAITING_INSTITUTION,
   MAINTENANCE_CANCELLED,
   MAINTENANCE_CLOSED_STATUSES,
   MAINTENANCE_DONE_STATUSES,
@@ -77,9 +78,11 @@ import {
 
 const CLOSED = MAINTENANCE_CLOSED_STATUSES;
 const STAGE_HELP: Record<string, string> = {
-  جديد: "طلب مرفوع بانتظار البدء فيه.",
-  "قيد التنفيذ": "العمل جارٍ. بعد المعاينة انقله إلى «قيد التسعير»، وبعد انتهاء العمل أرفق صور الإنجاز وحوّله إلى «مكتمل».",
-  "قيد التسعير": "تُحدَّد المواد والتكلفة؛ بعد اعتماد السعر يعود الطلب إلى «قيد التنفيذ».",
+  جديد: "طلب مرفوع بانتظار المعاينة.",
+  "قيد المعاينة": "تُعاين المشكلة في المسجد، ثم يُنقل الطلب إلى «قيد التسعير».",
+  "قيد التسعير": "تُحدَّد المواد والتكلفة، ثم يُرسل السعر للمؤسسة.",
+  [MAINTENANCE_AWAITING_INSTITUTION]: "أُرسل السعر للمؤسسة؛ بعد موافقتها يُنقل الطلب إلى «قيد التنفيذ».",
+  "قيد التنفيذ": "العمل جارٍ. بعد انتهائه أرفق صور الإنجاز وحوّله إلى «مكتمل».",
   مكتمل: "اكتمل العمل. يبقى الطلب ومرفقاته وتحديثاته محفوظة.",
   [MAINTENANCE_LATE]: "تجاوز الطلب موعده ويحتاج متابعة.",
   [MAINTENANCE_CANCELLED]: "أُلغي الطلب. يبقى محفوظًا بسجله ومرفقاته.",
@@ -87,12 +90,11 @@ const STAGE_HELP: Record<string, string> = {
 /** Plain next action shown in the requests table (owner request 2026-12-15). */
 function nextAction(record: OpsRecord) {
   const stage = maintenanceStageOf(record.status);
-  if (stage === "جديد") return "البدء في الطلب أو إلغاؤه";
-  if (stage === "قيد التسعير") return "اعتماد السعر ثم التنفيذ";
-  if (stage === "قيد التنفيذ")
-    return nextMaintenanceStage(record) === "قيد التسعير"
-      ? "المعاينة وتحديد التكلفة"
-      : "إنهاء العمل وإرفاق صور الإنجاز";
+  if (stage === "جديد") return "معاينة الطلب أو إلغاؤه";
+  if (stage === "قيد المعاينة") return "إنهاء المعاينة ثم التسعير";
+  if (stage === "قيد التسعير") return "تحديد التكلفة وإرسالها للمؤسسة";
+  if (stage === MAINTENANCE_AWAITING_INSTITUTION) return "متابعة رد المؤسسة ثم التنفيذ";
+  if (stage === "قيد التنفيذ") return "إنهاء العمل وإرفاق صور الإنجاز";
   if (stage === MAINTENANCE_LATE) return "متابعة سبب التأخر واستكمال العمل";
   if (stage === "مكتمل") return "لا شيء — الطلب مكتمل";
   if (stage === MAINTENANCE_CANCELLED) return "لا شيء — الطلب ملغي";
@@ -910,25 +912,15 @@ function WorkflowTimeline({ record }: { record: OpsRecord }) {
       active = false;
     };
   }, [record.id, record.updatedAt]);
-  // «قيد التنفيذ» comes twice in the path: before the pricing and after it.
   const moves = audit
     .filter(e => e.after?.status && e.after.status !== e.before?.status)
     .map(e => ({ ...e, stage: maintenanceStageOf(e.after.status) }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const pricedAt = moves.findIndex(e => e.stage === "قيد التسعير");
   const current = maintenanceStageOf(record.status);
-  const steps = MAINTENANCE_PATH.map((stage, index) => ({
+  const steps = MAINTENANCE_PATH.map(stage => ({
     stage,
-    last: moves
-      .filter(
-        (e, i) =>
-          e.stage === stage &&
-          (index === 1 ? pricedAt < 0 || i < pricedAt : index === 3 ? pricedAt >= 0 && i > pricedAt : true)
-      )
-      .at(-1),
-    now:
-      current === stage &&
-      (index === 1 ? pricedAt < 0 : index === 3 ? pricedAt >= 0 : true),
+    last: moves.filter(e => e.stage === stage).at(-1),
+    now: current === stage,
   }));
   for (const stage of [MAINTENANCE_LATE, MAINTENANCE_CANCELLED]) {
     const last = moves.filter(e => e.stage === stage).at(-1);
@@ -996,7 +988,10 @@ function StatusChanger({
 }) {
   const { user, transition, busy } = useOps();
   const options = maintenanceStatusOptions(record.status, seesAll(user));
-  const next = nextMaintenanceStage(record);
+  // Every stage is listed in order, the current one marked, so none looks missing.
+  const current = maintenanceStageOf(record.status);
+  const shown = MAINTENANCE_STAGES.filter(s => s === current || options.includes(s));
+  const next = nextMaintenanceStage(current);
   const [target, setTarget] = useState(
     next && options.includes(next) ? next : (options[0] ?? "")
   );
@@ -1083,19 +1078,19 @@ function StatusChanger({
         disabled={submitting || busy}
         style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
       >
-        <p className="section-label">
-          الحالة الحالية: <StatusBadge status={record.status} />
-        </p>
+        <p className="section-label">اختر حالة الطلب</p>
         <div className="status-options" role="radiogroup" aria-label="الحالة الجديدة">
-          {options.map(s => (
+          {shown.map(s => (
             <button
               key={s}
               type="button"
               role="radio"
               aria-checked={target === s}
+              disabled={!options.includes(s)}
               className={
                 "status-option" +
                 (target === s ? " active" : "") +
+                (options.includes(s) ? "" : " current") +
                 (s === MAINTENANCE_CANCELLED ? " reject" : "")
               }
               onClick={() => {
@@ -1104,6 +1099,7 @@ function StatusChanger({
               }}
             >
               {maintenanceStatusLabel(s)}
+              {!options.includes(s) && " (الحالية)"}
             </button>
           ))}
         </div>
@@ -1781,20 +1777,32 @@ export function MaintenancePage() {
         <Stat
           label="طلبات جديدة"
           value={num(inStage("جديد"))}
-          note="بانتظار البدء فيها"
+          note="بانتظار المعاينة"
           icon={<ClipboardList size={21} />}
+        />
+        <Stat
+          label="قيد المعاينة"
+          value={num(inStage("قيد المعاينة"))}
+          note="تحديد المشكلة في المسجد"
+          icon={<Eye size={21} />}
+        />
+        <Stat
+          label="قيد التسعير"
+          value={num(inStage("قيد التسعير"))}
+          note="تحديد المواد والتكلفة"
+          icon={<ClipboardList size={21} />}
+        />
+        <Stat
+          label={MAINTENANCE_AWAITING_INSTITUTION}
+          value={num(inStage(MAINTENANCE_AWAITING_INSTITUTION))}
+          note="بانتظار الموافقة على السعر"
+          icon={<Clock3 size={21} />}
         />
         <Stat
           label="قيد التنفيذ"
           value={num(inStage("قيد التنفيذ"))}
           note={`${num(emergency)} طلب طارئ نشط`}
           icon={<Wrench size={21} />}
-        />
-        <Stat
-          label="قيد التسعير"
-          value={num(inStage("قيد التسعير"))}
-          note="تحديد المواد والتكلفة"
-          icon={<Eye size={21} />}
         />
         <Stat
           label="مكتملة"

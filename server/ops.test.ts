@@ -1825,15 +1825,17 @@ describe("stock and workflow pure validation", () => {
   });
   it("request stages: admin picks any stage, staff change nothing, completion needs a photo", () => {
     expect(MAINTENANCE_STAGES).toEqual([
-      "جديد", "قيد التنفيذ", "قيد التسعير", "مكتمل", "متأخر", "ملغي",
+      "جديد", "قيد المعاينة", "قيد التسعير", "انتظار رد المؤسسة", "قيد التنفيذ", "مكتمل", "متأخر", "ملغي",
     ]);
     const move = (from: string, to: string, admin = true, proof = 0) => () =>
       validateMaintenanceTransition(from, to, admin, false, undefined, proof);
     expect(move("جديد", "قيد التنفيذ", false)).toThrow("لمسؤول التشغيل فقط");
     for (const [from, to] of [
-      ["جديد", "قيد التنفيذ"],
-      ["قيد التنفيذ", "قيد التسعير"],
-      ["قيد التسعير", "قيد التنفيذ"],
+      ["جديد", "قيد المعاينة"],
+      ["قيد المعاينة", "قيد التسعير"],
+      ["قيد التسعير", "انتظار رد المؤسسة"],
+      ["انتظار رد المؤسسة", "قيد التنفيذ"],
+      ["قيد التنفيذ", "جديد"],
       ["قيد التنفيذ", "متأخر"],
       ["متأخر", "ملغي"],
       ["ملغي", "جديد"],
@@ -1841,7 +1843,7 @@ describe("stock and workflow pure validation", () => {
       ["قيد الانتظار", "قيد التنفيذ"],
     ])
       expect(move(from, to)).not.toThrow();
-    for (const old of ["مقبول", "قيد المعاينة", "بانتظار التمويل", "تمت المراجعة", "مرفوض"])
+    for (const old of ["مقبول", "بانتظار التمويل", "تمت المراجعة", "مرفوض"])
       expect(move("جديد", old, true, 1)).toThrow("مرحلة صيانة غير صحيحة");
     expect(move("قيد التنفيذ", "مكتمل")).toThrow("صور إنجاز");
     expect(move("قيد التنفيذ", "مكتمل", true, 1)).not.toThrow();
@@ -1849,14 +1851,16 @@ describe("stock and workflow pure validation", () => {
     for (const stage of Object.values(LEGACY_MAINTENANCE_STATUS_MAP))
       expect(MAINTENANCE_STAGES).toContain(stage);
   });
-  it("suggests the work stage again once the cost was priced", () => {
-    const next = (status: string, ...past: string[]) =>
-      nextMaintenanceStage({ status, data: { history: past.map(s => ({ status: s })) } });
-    expect(next("جديد")).toBe("قيد التنفيذ");
-    expect(next("قيد التنفيذ", "جديد")).toBe("قيد التسعير");
-    expect(next("قيد التسعير")).toBe("قيد التنفيذ");
-    expect(next("قيد التنفيذ", "قيد التسعير", "قيد التنفيذ")).toBe("مكتمل");
+  it("suggests the stage that follows, pricing going to the institution first", () => {
+    const next = nextMaintenanceStage;
+    expect(next("جديد")).toBe("قيد المعاينة");
+    expect(next("قيد المعاينة")).toBe("قيد التسعير");
+    expect(next("قيد التسعير")).toBe("انتظار رد المؤسسة");
+    expect(next("انتظار رد المؤسسة")).toBe("قيد التنفيذ");
+    expect(next("قيد التنفيذ")).toBe("مكتمل");
+    expect(next("متأخر")).toBe("قيد التنفيذ");
     expect(next("مكتمل")).toBeUndefined();
+    expect(next("ملغي")).toBeUndefined();
   });
   describe("status permission granted to an employee (owner decision 2026-12-27)", () => {
     const file = (createdBy: number, id = "f1") => ({ id, recordId: "r1", mimeType: "image/jpeg", createdBy });
