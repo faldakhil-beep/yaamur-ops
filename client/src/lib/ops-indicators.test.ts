@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OpsRecord } from "../../../shared/ops";
-import { mosqueIndicators } from "../../../shared/ops-indicators";
+import { mosqueIndicators, stockAvailability } from "../../../shared/ops-indicators";
 
 const TODAY = "2026-12-07";
 const r = (id: string, kind: OpsRecord["kind"], extra: Partial<OpsRecord> = {}): OpsRecord => ({
@@ -59,5 +59,23 @@ describe("mosque indicators", () => {
     ];
     expect(mosqueIndicators(rows, "m1", TODAY).maintenance).toEqual({ total: 4, open: 2, done: 2, percent: 50 });
     expect(mosqueIndicators(base, "m1", TODAY).maintenance.percent).toBeNull();
+  });
+});
+
+describe("stockAvailability", () => {
+  const mosque = (available: number, total: number) =>
+    ({
+      stock: Array.from({ length: available }, () => ({ name: "x", quantity: 1, unit: "" })),
+      indicators: { stock: { percent: null, measured: 0, withoutMax: total, total } },
+    }) as unknown as Parameters<typeof stockAvailability>[0];
+  it("is the share of listed products that have a quantity", () => {
+    expect(stockAvailability(mosque(25, 33))).toEqual({ total: 33, available: 25, out: 8, percent: 76 });
+    expect(stockAvailability(mosque(0, 18)).percent).toBe(0);
+    expect(stockAvailability(mosque(0, 0)).percent).toBeNull();
+  });
+  it("never rounds to everything or nothing", () => {
+    expect(stockAvailability(mosque(299, 300)).percent).toBe(99);
+    expect(stockAvailability(mosque(1, 300)).percent).toBe(1);
+    expect(stockAvailability(mosque(4, 4)).percent).toBe(100);
   });
 });

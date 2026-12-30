@@ -19,7 +19,13 @@ import {
 } from "lucide-react";
 import { maintenanceStatusLabel, type OpsRecord } from "@shared/ops";
 import { STAGE_COLOR } from "@/lib/stage-colors";
-import type { DonorDashboard, DonorMosque, DonorReport, DonorRequest } from "@shared/ops-indicators";
+import {
+  stockAvailability,
+  type DonorDashboard,
+  type DonorMosque,
+  type DonorReport,
+  type DonorRequest,
+} from "@shared/ops-indicators";
 import { requestTitle, shortAddress } from "@shared/donor-view";
 import { useOps } from "@/contexts/OpsContext";
 import { trpc } from "@/lib/trpc";
@@ -252,6 +258,15 @@ function Overview({ data, go }: { data: DonorDashboard; go: Go }) {
           ))}
         </ul>
       </Panel>
+      <section className="inst-dials" aria-labelledby="inst-dials-title">
+        <h2 id="inst-dials-title">مخزون المساجد</h2>
+        <p>نسبة المنتجات المتوفرة في كل مسجد. اضغط على المسجد لعرض منتجاته وكمياتها.</p>
+        <div>
+          {mosques.map(m => (
+            <StockDial key={m.id} mosque={m} onOpen={() => go("stock", m.id)} />
+          ))}
+        </div>
+      </section>
       <Panel title="مساجدكم" subtitle="اختر مسجدًا لعرض طلباته ومحاضر زياراته.">
         <div className="inst-mosques">
           {mosques.map(m => (
@@ -295,6 +310,51 @@ export function Kpi({ icon, label, value, note }: { icon: ReactNode; label: stri
       <span>{label}</span>
       {note && <small>{note}</small>}
     </div>
+  );
+}
+
+/** The golden dial (owner choice 2026-12-30): a three-quarter arc filled by the available share. */
+function StockDial({ mosque: m, onOpen }: { mosque: DonorMosque; onOpen: () => void }) {
+  const { total, available, out, percent } = stockAvailability(m);
+  const arc = (r: number, share: number) => {
+    const c = 2 * Math.PI * r;
+    return `${c * 0.75 * share} ${c}`;
+  };
+  const share = (percent ?? 0) / 100;
+  const id = `dial-${m.id}`;
+  return (
+    <button type="button" className="inst-dial" onClick={onOpen}>
+      <svg viewBox="0 0 140 136" aria-hidden>
+        <defs>
+          <linearGradient id={id}>
+            <stop offset="0" stopColor="#1fc48c" />
+            <stop offset=".55" stopColor="#f3d27a" />
+            <stop offset="1" stopColor="#fff3c4" />
+          </linearGradient>
+          <radialGradient id={`${id}-core`} cx=".35" cy=".25">
+            <stop offset="0" stopColor="#2f8a70" />
+            <stop offset="1" stopColor="#05291f" />
+          </radialGradient>
+        </defs>
+        <circle cx="70" cy="68" r="66" fill="none" stroke="#c9a24a" strokeWidth="1.5" />
+        <circle cx="70" cy="68" r="38" fill={`url(#${id}-core)`} stroke="#e0ad3c" strokeWidth="1.5" />
+        <g transform="rotate(135 70 68)" fill="none" strokeLinecap="round">
+          <circle cx="70" cy="68" r="52" stroke="#fff" strokeOpacity=".16" strokeWidth="13" strokeDasharray={arc(52, 1)} />
+          {share > 0 && (
+            <>
+              <circle cx="70" cy="68" r="52" stroke="#f3d27a" strokeOpacity=".25" strokeWidth="20" strokeDasharray={arc(52, share)} />
+              <circle cx="70" cy="68" r="52" stroke={`url(#${id})`} strokeWidth="12" strokeDasharray={arc(52, share)} />
+              <circle cx="70" cy="68" r="55" stroke="#fff" strokeOpacity=".55" strokeWidth="2" strokeDasharray={arc(55, share)} />
+            </>
+          )}
+        </g>
+        <text x="70" y="77" textAnchor="middle">
+          {percent === null ? "—" : `${percent}%`}
+        </text>
+      </svg>
+      <b>{m.name}</b>
+      <span>{total ? `${num(available)} متوفر · ${num(out)} نفد` : "لا توجد منتجات مسجلة"}</span>
+    </button>
   );
 }
 

@@ -90,6 +90,20 @@ export interface DonorDashboard {
   wallet: { remaining: number; year: string; yearSpent: number } | null;
   mosques: DonorMosque[];
 }
+/**
+ * How much of a mosque's product list is in stock (owner choice 2026-12-30): products with a
+ * quantity ÷ products listed. 0% and 100% are kept for "nothing" and "everything".
+ */
+export function stockAvailability(m: Pick<DonorMosque, "stock" | "indicators">) {
+  const total = m.indicators.stock.total;
+  const available = Math.min(total, m.stock?.length ?? 0);
+  const percent = !total
+    ? null
+    : available === 0 || available === total
+      ? (available / total) * 100
+      : Math.min(99, Math.max(1, Math.round((available / total) * 100)));
+  return { total, available, out: total - available, percent };
+}
 export function mosqueIndicators(
   records: OpsRecord[],
   mosqueId: string,
